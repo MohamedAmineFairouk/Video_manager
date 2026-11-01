@@ -1,0 +1,126 @@
+import { useMemo, useState } from 'react'
+
+export const UNKNOWN_CREATOR = '__unknown__'
+
+// Filtres partagés (bibliothèque, playlists) : tri, créateurs, tags, étoiles, favoris,
+// archivées et recherche texte. `onFilterChange` est appelé à chaque changement de filtre
+// (ex. revenir à la page 1). Le tri 'none' conserve l'ordre d'origine de la liste.
+export default function useVideoFilters(videos, { defaultSort = 'level-desc', defaultArchived = 'hide', onFilterChange } = {}) {
+  const [sort, setSort] = useState(defaultSort)
+  // Créateurs à choix multiple ("au moins un" par défaut). Tags : une vidéo doit les avoir tous.
+  const [creatorFilter, setCreatorFilter] = useState([])
+  const [creatorMatch, setCreatorMatch] = useState('any')
+  const [tagFilter, setTagFilter] = useState([])
+  const [levelFilter, setLevelFilter] = useState(null) // 1..5, inverted scale like the star UI
+  const [favoriteOnly, setFavoriteOnly] = useState(false)
+  // 'hide' = masque les archivées, 'show' = affiche toutes (archivées incluses),
+  // 'only' = n'affiche que les archivées. Le bouton 📦 fait défiler ces 3 états au clic.
+  const [archivedFilter, setArchivedFilter] = useState(defaultArchived)
+  const [search, setSearch] = useState('')
+
+  const changed = (setter) => (value) => { setter(value); onFilterChange?.() }
+
+  // Nombre de vidéos par créateur (compté sur l'ensemble des vidéos, indépendamment
+  // des filtres actifs). Sans recherche, le menu ne liste que ceux ayant plus de 5 vidéos.
+  const { creatorCounts, unknownCreatorCount } = useMemo(() => {
+    const counts = new Map()
+    let unknown = 0
+    videos.forEach((v) => {
+      if (!v.creators?.length) unknown++
+      ;(v.creators || []).forEach((c) => counts.set(c, (counts.get(c) || 0) + 1))
+    })
+    return { creatorCounts: counts, unknownCreatorCount: unknown }
+  }, [videos])
+
+  const creatorExtraOptions = useMemo(
+    () => [{ value: UNKNOWN_CREATOR, label: 'UKWN', count: unknownCreatorCount }],
+    [unknownCreatorCount]
+  )
+
+  const filtered = useMemo(() => {
+    let list = videos
+    if (creatorFilter.length > 0) {
+      // UKWN = vidéo sans créateur
+      const hasCreator = (v, c) => (c === UNKNOWN_CREATOR ? !v.creators?.length : !!v.creators?.includes(c))
+      list = list.filter((v) => (creatorMatch === 'all'
+        ? creatorFilter.every((c) => hasCreator(v, c))
+        : creatorFilter.some((c) => hasCreator(v, c))))
+    }
+    if (tagFilter.length > 0) {
+      list = list.filter((v) => {
+        const videoTags = v.tags || []
+        return tagFilter.every((t) => videoTags.includes(t))
+      })
+    }
+    // Filtre "jusqu'à N étoiles" : N étoiles choisies = vidéos de 1 à N étoiles.
+    // sourceIndex est inversé (1 = 5 étoiles ... 5 = 1 étoile) ; une valeur absente compte
+    // comme 5 étoiles, comme à l'affichage (levelToFilledStars).
+    if (levelFilter) {
+      list = list.filter((v) => {
+        const level = v.sourceIndex >= 1 && v.sourceIndex <= 5 ? v.sourceIndex : 1
+        return level >= levelFilter
+      })
+    }
+    if (favoriteOnly) list = list.filter((v) => v.favorite === true)
+    if (archivedFilter === 'hide') list = list.filter((v) => !v.archived)
+    else if (archivedFilter === 'only') list = list.filter((v) => v.archived)
+
+    const query = search.trim().toLowerCase()
+    if (query) {
+      list = list.filter((v) => {
+        const title = (v.title || '').toLowerCase()
+        const inCreators = (v.creators || []).some((c) => c.toLowerCase().includes(query))
+        const inTags = (v.tags || []).some((t) => t.toLowerCase().includes(query))
+        return title.includes(query) || inCreators || inTags
+      })
+    }
+
+    const sorted = [...list]
+    switch (sort) {
+      case 'name-asc': sorted.sort((a, b) => (a.title || '').localeCompare(b.title || '')); break
+      case 'name-desc': sorted.sort((a, b) => (b.title || '').localeCompare(a.title || '')); break
+      case 'recent': sorted.sort((a, b) => (b.id || 0) - (a.id || 0)); break
+      case 'oldest': sorted.sort((a, b) => (a.id || 0) - (b.id || 0)); break
+      // À nombre de vues égal, les meilleures étoiles d'abord (sourceIndex inversé).
+      case 'longest': sorted.sort((a, b) => (b.durationMs || 0) - (a.durationMs || 0)); break
+      case 'most-viewed': sorted.sort((a, b) => (b.viewCount || 0) - (a.viewCount || 0) || (a.sourceIndex || 0) - (b.sourceIndex || 0)); break
+      // sourceIndex is stored inverted (1 = 5 stars/best ... 5 = 1 star/worst), see utils.js levelToFilledStars
+      case 'level-desc': sorted.sort((a, b) => (a.sourceIndex || 0) - (b.sourceIndex || 0)); break
+      case 'level-asc': sorted.sort((a, b) => (b.sourceIndex || 0) - (a.sourceIndex || 0)); break
+      default: break
+    }
+    return sorted
+  }, [videos, creatorFilter, creatorMatch, tagFilter, levelFilter, favoriteOnly, archivedFilter, search, sort])
+
+  // Vrai quand la liste affichée est exactement la liste d'origine (aucun filtre, tri d'origine).
+  const isUnfiltered = sort === 'none' && creatorFilter.length === 0 && tagFilter.length === 0
+    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && !search.trim()
+
+  const resetFilters = () => {
+    setCreatorFilter([]); setCreatorMatch('any'); setTagFilter([]); setLevelFilter(null); setFavoriteOnly(false)
+    setArchivedFilter(defaultArchived); setSort(defaultSort); onFilterChange?.()
+  }
+
+  const toggleTagFilter = (tag) => {
+    setTagFilter((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
+    onFilterChange?.()
+  }
+
+  const cycleArchivedFilter = () => {
+    setArchivedFilter((prev) => (prev === 'hide' ? 'show' : prev === 'show' ? 'only' : 'hide'))
+    onFilterChange?.()
+  }
+
+  return {
+    filtered, isUnfiltered, creatorCounts, creatorExtraOptions,
+    sort, setSort,
+    creatorFilter, setCreatorFilter: changed(setCreatorFilter),
+    creatorMatch, setCreatorMatch: changed(setCreatorMatch),
+    tagFilter, toggleTagFilter,
+    levelFilter, setLevelFilter: changed(setLevelFilter),
+    favoriteOnly, setFavoriteOnly: changed(setFavoriteOnly),
+    archivedFilter, cycleArchivedFilter,
+    search, setSearch: changed(setSearch),
+    resetFilters,
+  }
+}

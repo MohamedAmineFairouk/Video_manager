@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Sidebar from '../components/Sidebar'
 import VideoGrid from '../components/VideoGrid'
 import ViewToggle from '../components/ViewToggle'
 import ConfirmModal from '../components/ConfirmModal'
+import VideoFilterPanel from '../components/VideoFilterPanel'
+import useVideoFilters from '../hooks/useVideoFilters'
 import { api } from '../api/client'
 import { useRouter } from '../router'
 import { usePlayer } from '../context/PlayerContext'
@@ -17,6 +19,22 @@ export default function PlaylistDetailPage({ playlistId }) {
   const { navigate } = useRouter()
   const { openPlayer, addToQueue, playNext } = usePlayer()
   const { viewMode, gridSize } = useViewPreferences()
+
+  // Mêmes filtres que la bibliothèque, mais par défaut dans l'ordre de la playlist
+  // et avec les vidéos archivées toujours affichées (elles y ont été ajoutées volontairement,
+  // le bouton 📦 n'y est pas proposé).
+  const playlistVideos = playlist?.videos || []
+  const filters = useVideoFilters(playlistVideos, { defaultSort: 'none', defaultArchived: 'show' })
+  // Réordonner n'a de sens que sur la liste complète, dans l'ordre de la playlist.
+  const { filtered, isUnfiltered, search, setSearch } = filters
+  const creators = useMemo(
+    () => [...new Set(playlistVideos.flatMap((v) => v.creators || []))].sort((a, b) => a.localeCompare(b)),
+    [playlistVideos]
+  )
+  const tags = useMemo(
+    () => [...new Set(playlistVideos.flatMap((v) => v.tags || []))].sort((a, b) => a.localeCompare(b)),
+    [playlistVideos]
+  )
 
   const load = async () => {
     setLoading(true)
@@ -60,8 +78,9 @@ export default function PlaylistDetailPage({ playlistId }) {
     await api.post(`/playlists/${playlistId}/reorder`, newVideos.map((v) => v.id))
   }
 
+  // Le lecteur enchaîne les vidéos telles qu'affichées (filtrées et triées).
   const handleOpen = (video) => {
-    const videos = playlist.videos
+    const videos = filtered
     const startIndex = videos.findIndex((v) => v.id === video.id)
     openPlayer(videos, startIndex, {
       playlist: { id: playlist.id, name: playlist.name },
@@ -72,7 +91,9 @@ export default function PlaylistDetailPage({ playlistId }) {
 
   return (
     <div className="app">
-      <Sidebar />
+      <Sidebar>
+        {playlist && <VideoFilterPanel filters={filters} creators={creators} tags={tags} extraSortOptions={[{ value: 'none', label: 'Ordre playlist' }]} showArchivedToggle={false} />}
+      </Sidebar>
       <main className="content">
         <button className="btn-secondary" style={{ width: 'auto', marginBottom: 14 }} onClick={() => navigate('/playlists')}>← Playlists</button>
 
@@ -93,7 +114,9 @@ export default function PlaylistDetailPage({ playlistId }) {
                 ) : (
                   <h1 className="page-title">{playlist.name}</h1>
                 )}
-                <p className="page-subtitle">{playlist.videoCount} vidéo(s)</p>
+                <p className="page-subtitle">
+                  {filtered.length === playlist.videoCount ? `${playlist.videoCount} vidéo(s)` : `${filtered.length} / ${playlist.videoCount} vidéo(s)`}
+                </p>
               </div>
               <div className="playlist-management">
                 <button className="btn-secondary" onClick={() => setRenaming(true)}>Renommer</button>
@@ -102,12 +125,24 @@ export default function PlaylistDetailPage({ playlistId }) {
             </div>
 
             <div className="list-controls">
-              <div />
+              <div className="nav-search-wrap" style={{ margin: 0 }}>
+                <span className="nav-search-icon">🔍</span>
+                <input
+                  type="text"
+                  className="nav-search-input"
+                  placeholder="Rechercher dans la playlist..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search && (
+                  <button type="button" className="nav-search-clear" onClick={() => setSearch('')}>✕</button>
+                )}
+              </div>
               <ViewToggle />
             </div>
 
             <VideoGrid
-              videos={playlist.videos}
+              videos={filtered}
               onOpen={handleOpen}
               onToggleFavorite={toggleFavorite}
               onPlayNext={playNext}
@@ -116,7 +151,7 @@ export default function PlaylistDetailPage({ playlistId }) {
               extraAction={{ icon: '✕', title: 'Retirer de la playlist', onClick: removeVideo }}
               viewMode={viewMode}
               gridSize={gridSize}
-              reorderable
+              reorderable={isUnfiltered}
               onReorder={reorder}
             />
           </>
