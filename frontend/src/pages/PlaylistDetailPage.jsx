@@ -4,6 +4,8 @@ import VideoGrid from '../components/VideoGrid'
 import ViewToggle from '../components/ViewToggle'
 import ConfirmModal from '../components/ConfirmModal'
 import VideoFilterPanel from '../components/VideoFilterPanel'
+import SelectionAccordion from '../components/SelectionAccordion'
+import BulkSelectionToolbar from '../components/BulkSelectionToolbar'
 import useVideoFilters from '../hooks/useVideoFilters'
 import { api } from '../api/client'
 import { useRouter } from '../router'
@@ -16,6 +18,8 @@ export default function PlaylistDetailPage({ playlistId }) {
   const [renaming, setRenaming] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [selected, setSelected] = useState(new Set())
+  const [status, setStatus] = useState('')
   const { navigate } = useRouter()
   const { openPlayer, addToQueue, playNext } = usePlayer()
   const { viewMode, gridSize } = useViewPreferences()
@@ -47,7 +51,7 @@ export default function PlaylistDetailPage({ playlistId }) {
     }
   }
 
-  useEffect(() => { load() }, [playlistId])
+  useEffect(() => { load(); setSelected(new Set()) }, [playlistId])
 
   const saveRename = async () => {
     const name = nameDraft.trim()
@@ -66,11 +70,15 @@ export default function PlaylistDetailPage({ playlistId }) {
   const removeVideo = async (video) => {
     await api.del(`/playlists/${playlistId}/videos/${video.id}`)
     setPlaylist((p) => ({ ...p, videos: p.videos.filter((v) => v.id !== video.id), videoCount: p.videoCount - 1 }))
+    setSelected((prev) => { const next = new Set(prev); next.delete(video.id); return next })
   }
 
-  const toggleFavorite = async (video) => {
-    await api.get(`/videos/favorite/toggle?id=${video.id}`)
-    setPlaylist((p) => ({ ...p, videos: p.videos.map((v) => (v.id === video.id ? { ...v, favorite: !v.favorite } : v)) }))
+  const toggleSelect = (id) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id); else next.add(id)
+      return next
+    })
   }
 
   const reorder = async (newVideos) => {
@@ -93,8 +101,30 @@ export default function PlaylistDetailPage({ playlistId }) {
     <div className="app">
       <Sidebar>
         {playlist && <VideoFilterPanel filters={filters} creators={creators} tags={tags} extraSortOptions={[{ value: 'none', label: 'Ordre playlist' }]} showArchivedToggle={false} />}
+
+        {status && <div className="status">{status}</div>}
+
+        {playlist && <SelectionAccordion selected={selected} setSelected={setSelected} visibleVideos={filtered} onStatus={setStatus} />}
       </Sidebar>
       <main className="content">
+        <div className="brand-row">
+          <img src="/2938237.png" alt="icon" className="brand-logo" />
+          <span className="brand-name" style={{ fontSize: '2.1rem' }}>Ar44</span>
+          <div className="nav-search-wrap">
+            <span className="nav-search-icon">🔍</span>
+            <input
+              type="text"
+              className="nav-search-input"
+              placeholder="Rechercher dans la playlist..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button type="button" className="nav-search-clear" onClick={() => setSearch('')}>✕</button>
+            )}
+          </div>
+        </div>
+
         <button className="btn-secondary" style={{ width: 'auto', marginBottom: 14 }} onClick={() => navigate('/playlists')}>← Playlists</button>
 
         {!loading && playlist && (
@@ -125,26 +155,13 @@ export default function PlaylistDetailPage({ playlistId }) {
             </div>
 
             <div className="list-controls">
-              <div className="nav-search-wrap" style={{ margin: 0 }}>
-                <span className="nav-search-icon">🔍</span>
-                <input
-                  type="text"
-                  className="nav-search-input"
-                  placeholder="Rechercher dans la playlist..."
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-                {search && (
-                  <button type="button" className="nav-search-clear" onClick={() => setSearch('')}>✕</button>
-                )}
-              </div>
+              <div />
               <ViewToggle />
             </div>
 
             <VideoGrid
               videos={filtered}
               onOpen={handleOpen}
-              onToggleFavorite={toggleFavorite}
               onPlayNext={playNext}
               onAddToQueue={addToQueue}
               emptyMessage="Cette playlist est vide. Ajoute des vidéos depuis le lecteur (bouton + Playlist)."
@@ -153,10 +170,23 @@ export default function PlaylistDetailPage({ playlistId }) {
               gridSize={gridSize}
               reorderable={isUnfiltered}
               onReorder={reorder}
+              selectable
+              selectedIds={selected}
+              onToggleSelect={(video) => toggleSelect(video.id)}
+              onMarqueeSelect={(ids) => setSelected(new Set(ids))}
+              onClearSelection={() => setSelected(new Set())}
             />
           </>
         )}
       </main>
+
+      <BulkSelectionToolbar
+        videos={playlistVideos}
+        selected={selected}
+        setSelected={setSelected}
+        onArchived={(ids, archived) => setPlaylist((p) => ({ ...p, videos: p.videos.map((v) => (ids.has(v.id) ? { ...v, archived } : v)) }))}
+        onStatus={setStatus}
+      />
 
       <ConfirmModal
         open={confirmDeleteOpen}

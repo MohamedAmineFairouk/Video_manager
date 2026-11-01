@@ -202,12 +202,14 @@ const VideoCard = forwardRef(function VideoCard({
           </div>
         </div>
         <div className="video-list-actions">
-          <div
-            className={`favorite-icon ${video.favorite ? 'favorite-active' : ''}`}
-            style={{ position: 'static' }}
-            onClick={(e) => { e.stopPropagation(); onToggleFavorite(video) }}
-            title="Favori"
-          >♥</div>
+          {onToggleFavorite && (
+            <div
+              className={`favorite-icon ${video.favorite ? 'favorite-active' : ''}`}
+              style={{ position: 'static' }}
+              onClick={(e) => { e.stopPropagation(); onToggleFavorite(video) }}
+              title="Favori"
+            >♥</div>
+          )}
           {extraAction && (
             <div
               className={`favorite-icon ${pulseExtra ? 'pulse-once' : ''}`}
@@ -222,15 +224,18 @@ const VideoCard = forwardRef(function VideoCard({
     )
   }
 
-  const topRightAction = selectable
-    ? { node: (
-        <input
-          type="checkbox"
-          checked={!!selected}
-          onChange={() => onToggleSelect(video)}
-          style={{ position: 'absolute', top: 8, right: 8, width: 20, height: 20, cursor: 'pointer', zIndex: 10 }}
-        />
-      ) }
+  // Sans bouton favori (onToggleFavorite absent, ex. playlist), la case de sélection prend
+  // sa place en haut à gauche et l'action supplémentaire garde le coin haut droit.
+  const selectCheckbox = selectable && (
+    <input
+      type="checkbox"
+      checked={!!selected}
+      onChange={() => onToggleSelect(video)}
+      style={{ position: 'absolute', top: 8, [onToggleFavorite ? 'right' : 'left']: 8, width: 20, height: 20, cursor: 'pointer', zIndex: 10 }}
+    />
+  )
+  const topRightAction = selectable && onToggleFavorite
+    ? { node: selectCheckbox }
     : extraAction
       ? { node: (
           <div
@@ -249,11 +254,13 @@ const VideoCard = forwardRef(function VideoCard({
       {draggable && (
         <div className="drag-handle drag-handle-grid" title="Glisser pour réordonner">⠿</div>
       )}
-      <div
-        className={`favorite-icon ${video.favorite ? 'favorite-active' : ''}`}
-        onClick={(e) => { e.stopPropagation(); onToggleFavorite(video) }}
-        title="Favori"
-      >♥</div>
+      {onToggleFavorite ? (
+        <div
+          className={`favorite-icon ${video.favorite ? 'favorite-active' : ''}`}
+          onClick={(e) => { e.stopPropagation(); onToggleFavorite(video) }}
+          title="Favori"
+        >♥</div>
+      ) : selectCheckbox}
       {topRightAction?.node}
       <div
         className="video-thumb-wrap"

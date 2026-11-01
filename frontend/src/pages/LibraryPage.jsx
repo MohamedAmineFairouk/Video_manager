@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Sidebar from '../components/Sidebar'
 import VideoGrid from '../components/VideoGrid'
 import VideoCarousel from '../components/VideoCarousel'
 import ViewToggle from '../components/ViewToggle'
 import Pagination from '../components/Pagination'
-import AddToPlaylistPopover from '../components/AddToPlaylistPopover'
 import VideoFilterPanel from '../components/VideoFilterPanel'
+import SelectionAccordion from '../components/SelectionAccordion'
+import BulkSelectionToolbar from '../components/BulkSelectionToolbar'
 import useVideoFilters from '../hooks/useVideoFilters'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
-import { useRouter } from '../router'
 
 export default function LibraryPage() {
   const [videos, setVideos] = useState([])
@@ -23,14 +23,9 @@ export default function LibraryPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const [selected, setSelected] = useState(new Set())
-  const [newPlaylistName, setNewPlaylistName] = useState('')
-  const [creatingPlaylist, setCreatingPlaylist] = useState(false)
-  const [showBulkPlaylist, setShowBulkPlaylist] = useState(false)
-  const bulkPlaylistBtnRef = useRef(null)
 
   const { playFromList, addToQueue, playNext } = usePlayer()
   const { viewMode, gridSize } = useViewPreferences()
-  const { navigate } = useRouter()
 
   const loadAll = async () => {
     setLoading(true)
@@ -92,58 +87,6 @@ export default function LibraryPage() {
     })
   }
 
-  const addSelectionToQueue = () => {
-    addToQueue(videos.filter((v) => selected.has(v.id)))
-    setStatus(`${selected.size} vidéo(s) ajoutée(s) à la file d'attente.`)
-  }
-
-  // Si toutes les vidéos sélectionnées sont déjà archivées, le bouton les désarchive ;
-  // sinon il archive toute la sélection.
-  const selectedVideos = videos.filter((v) => selected.has(v.id))
-  const selectionAllArchived = selectedVideos.length > 0 && selectedVideos.every((v) => v.archived)
-
-  const archiveSelection = async () => {
-    const archived = !selectionAllArchived
-    const ids = selectedVideos.map((v) => v.id)
-    await api.post(`/videos/archive/set?archived=${archived}`, ids)
-    const idSet = new Set(ids)
-    setVideos((prev) => prev.map((v) => (idSet.has(v.id) ? { ...v, archived } : v)))
-    setSelected(new Set())
-    setStatus(`${ids.length} vidéo(s) ${archived ? 'archivée(s)' : 'désarchivée(s)'}.`)
-  }
-
-  const exportM3U = () => {
-    const chosen = pageItems.filter((v) => selected.has(v.id))
-    if (!chosen.length) { setStatus('Veuillez sélectionner au moins une vidéo.'); return }
-    let content = '#EXTM3U\n'
-    chosen.forEach((v) => {
-      content += `#EXTINF:${Math.floor((v.durationMs || 0) / 1000)},${v.title || 'Vidéo'}\n${v.url}\n`
-    })
-    const blob = new Blob([content], { type: 'text/plain' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `arcad_playlist_${Date.now()}.m3u`
-    a.click()
-    URL.revokeObjectURL(url)
-    setStatus(`Playlist M3U exportée (${chosen.length} vidéo(s)).`)
-  }
-
-  const createPlaylistFromSelection = async () => {
-    const name = newPlaylistName.trim()
-    if (!name || selected.size === 0) return
-    setCreatingPlaylist(true)
-    try {
-      const playlist = await api.post('/playlists', { name })
-      await Promise.all(
-        Array.from(selected).map((videoId) => api.post(`/playlists/${playlist.id}/videos`, { videoId }))
-      )
-      navigate(`/playlists/${playlist.id}`)
-    } finally {
-      setCreatingPlaylist(false)
-    }
-  }
-
   return (
     <div className="app">
       <Sidebar>
@@ -151,38 +94,7 @@ export default function LibraryPage() {
 
         {status && <div className="status">{status}</div>}
 
-        <details className="accordion">
-          <summary>Sélection {selected.size > 0 ? `(${selected.size})` : ''}</summary>
-          <div className="accordion-body">
-            <div className="compact-grid">
-              <button className="btn-secondary" style={{ fontSize: 12, padding: '6px 8px', marginTop: 0 }}
-                onClick={() => setSelected(new Set(pageItems.map((v) => v.id)))}>Tout sél.</button>
-              <button className="btn-secondary" style={{ fontSize: 12, padding: '6px 8px', marginTop: 0 }}
-                onClick={() => setSelected(new Set())}>Annuler</button>
-            </div>
-            <button className="btn" style={{ fontSize: 12, padding: '7px 8px', background: 'rgba(34,212,153,0.95)' }} onClick={exportM3U}>Exporter M3U</button>
-
-            {selected.size > 0 && (
-              <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid rgb(var(--c-muted) / 0.2)' }}>
-                <input
-                  className="host-input"
-                  type="text"
-                  placeholder="Nom de la playlist"
-                  value={newPlaylistName}
-                  onChange={(e) => setNewPlaylistName(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') createPlaylistFromSelection() }}
-                  style={{ fontSize: 12, padding: '7px 8px' }}
-                />
-                <button
-                  className="btn"
-                  style={{ fontSize: 12, padding: '7px 8px' }}
-                  disabled={!newPlaylistName.trim() || creatingPlaylist}
-                  onClick={createPlaylistFromSelection}
-                >Créer une playlist avec la sélection</button>
-              </div>
-            )}
-          </div>
-        </details>
+        <SelectionAccordion selected={selected} setSelected={setSelected} visibleVideos={pageItems} onStatus={setStatus} />
       </Sidebar>
 
       <main className="content">
@@ -254,32 +166,13 @@ export default function LibraryPage() {
         <Pagination page={clampedPage} totalPages={totalPages} onChange={setPage} scrollToTop />
       </main>
 
-      {selected.size > 0 && (
-        <div className="bulk-toolbar">
-          <span className="bulk-toolbar-count">{selected.size} vidéo{selected.size > 1 ? 's' : ''} sélectionnée{selected.size > 1 ? 's' : ''}</span>
-          <button type="button" className="bulk-toolbar-btn" onClick={addSelectionToQueue}>📥 File d'attente</button>
-          <button
-            type="button"
-            ref={bulkPlaylistBtnRef}
-            className="bulk-toolbar-btn"
-            onClick={() => setShowBulkPlaylist((s) => !s)}
-          >➕ Playlist</button>
-          {showBulkPlaylist && (
-            <AddToPlaylistPopover
-              videoIds={Array.from(selected)}
-              anchorRef={bulkPlaylistBtnRef}
-              onClose={() => setShowBulkPlaylist(false)}
-            />
-          )}
-          <button
-            type="button"
-            className="bulk-toolbar-btn"
-            title={selectionAllArchived ? 'Désarchiver la sélection' : 'Archiver la sélection'}
-            onClick={archiveSelection}
-          >{selectionAllArchived ? '📤' : '📦'}</button>
-          <button type="button" className="bulk-toolbar-btn subtle" title="Annuler la sélection" onClick={() => setSelected(new Set())}>✕</button>
-        </div>
-      )}
+      <BulkSelectionToolbar
+        videos={videos}
+        selected={selected}
+        setSelected={setSelected}
+        onArchived={(ids, archived) => setVideos((prev) => prev.map((v) => (ids.has(v.id) ? { ...v, archived } : v)))}
+        onStatus={setStatus}
+      />
     </div>
   )
 }
