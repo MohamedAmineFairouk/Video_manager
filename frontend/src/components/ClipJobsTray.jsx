@@ -3,6 +3,8 @@ import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 
 const ACTIVE = new Set(['pending', 'running'])
+const DONE_LABEL = { clip: 'Vidéo créée', replace: 'Vidéo remplacée', swap: 'Fichier remplacé' }
+const KIND_ICON = { clip: '🎬', replace: '♻', swap: '⇄' }
 
 // Demandée au lancement d'une création : la notification système de fin ne s'affiche
 // que si l'utilisateur l'a autorisée (sinon seule la notification dans l'appli apparaît).
@@ -42,7 +44,7 @@ export default function ClipJobsTray() {
         finished = true
         if (job.status === 'done') {
           created = true
-          notifySystem('Vidéo créée', job.title)
+          notifySystem(DONE_LABEL[job.kind] || 'Vidéo créée', job.title)
         } else {
           notifySystem('Échec de la création', `${job.title} : ${job.error || 'erreur'}`)
         }
@@ -97,7 +99,7 @@ export default function ClipJobsTray() {
   return (
     <div className="clip-tray">
       <div className="clip-tray-header" onClick={() => setCollapsed((c) => !c)}>
-        <span>✂ {activeCount ? `Création${activeCount > 1 ? 's' : ''} en cours (${activeCount})` : 'Créations terminées'}</span>
+        <span>🎬 {activeCount ? `Montage${activeCount > 1 ? 's' : ''} en cours (${activeCount})` : 'Montages terminés'}</span>
         <span className="clip-tray-toggle">{collapsed ? '▴' : '▾'}</span>
       </div>
       {!collapsed && (
@@ -105,7 +107,7 @@ export default function ClipJobsTray() {
           {visible.map((job) => (
             <div key={job.id} className={`clip-tray-item ${job.status}`}>
               <div className="clip-tray-row">
-                <span className="clip-tray-title" title={job.title}>{job.title}</span>
+                <span className="clip-tray-title" title={job.title}>{KIND_ICON[job.kind] || '🎬'} {job.title}</span>
                 {!ACTIVE.has(job.status) && (
                   <button className="clip-tray-close" title="Masquer" onClick={() => dismiss(job.id)}>✕</button>
                 )}
@@ -121,7 +123,7 @@ export default function ClipJobsTray() {
               )}
               {job.status === 'done' && (
                 <div className="clip-tray-row">
-                  <span className="clip-tray-status ok">✔ Vidéo créée</span>
+                  <span className="clip-tray-status ok">✔ {DONE_LABEL[job.kind] || 'Vidéo créée'}</span>
                   <button className="clip-tray-open" onClick={() => openVideo(job)}>▶ Ouvrir</button>
                 </div>
               )}

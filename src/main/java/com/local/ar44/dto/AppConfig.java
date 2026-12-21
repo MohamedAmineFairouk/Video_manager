@@ -15,5 +15,7 @@ public class AppConfig {
 
     private String mediaHost;
     private String pin;
+    private String exportDir; // dossier sur l'autre disque où partent les vidéos exportées
+    private String returnDir; // dossier où l'on dépose les vidéos à réintégrer
     private String theme; // thème de couleurs de l'interface (null = thème par défaut)
 }

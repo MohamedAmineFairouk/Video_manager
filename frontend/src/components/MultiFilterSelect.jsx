@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 
 // Liste déroulante à choix multiple avec recherche (filtres créateurs / tags).
 // Sans recherche : seuls les éléments ayant plus de `minCount` vidéos sont proposés (les
-// éléments déjà choisis restent toujours visibles). Avec recherche : tous les éléments
-// correspondants. Un clic coche/décoche sans fermer la liste ; "Tout" vide la sélection.
+// éléments déjà choisis restent toujours visibles), avec un bouton « + » en bas pour afficher
+// toute la liste. Avec recherche : tous les éléments correspondants. Un clic coche/décoche sans fermer la liste ; "Tout" vide la sélection.
 // `matchMode` : 'any' (au moins un des choix) ou 'all' (tous les choix), basculable.
 export default function MultiFilterSelect({
   values, onChange, items, counts,
@@ -14,6 +14,7 @@ export default function MultiFilterSelect({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
+  const [showAll, setShowAll] = useState(false)
   const rootRef = useRef(null)
   const inputRef = useRef(null)
   const listRef = useRef(null)
@@ -23,16 +24,17 @@ export default function MultiFilterSelect({
   const labelOf = (v) => extraOptions.find((o) => o.value === v)?.label ?? v
   const countOf = (v) => extraOptions.find((o) => o.value === v)?.count ?? (counts.get(v) || 0)
 
-  const options = useMemo(() => {
+  const { options, hiddenCount } = useMemo(() => {
     const q = query.trim().toLowerCase()
     const sorted = [...items].sort((a, b) => a.localeCompare(b))
-    const matching = q
-      ? sorted.filter((c) => c.toLowerCase().includes(q))
-      : sorted.filter((c) => (counts.get(c) || 0) > minCount || selected.has(c))
+    const frequent = (c) => (counts.get(c) || 0) > minCount || selected.has(c)
+    const matching = q || showAll
+      ? sorted.filter((c) => !q || c.toLowerCase().includes(q))
+      : sorted.filter(frequent)
     const list = matching.map((c) => ({ value: c, label: c, count: counts.get(c) || 0 }))
     if (!q) list.unshift({ value: null, label: 'Tout', count: null }, ...extraOptions)
-    return list
-  }, [items, counts, query, minCount, extraOptions, selected])
+    return { options: list, hiddenCount: q ? 0 : sorted.filter((c) => !frequent(c)).length }
+  }, [items, counts, query, minCount, extraOptions, selected, showAll])
 
   useEffect(() => {
     if (!open) return
@@ -44,6 +46,7 @@ export default function MultiFilterSelect({
   useEffect(() => {
     if (open) {
       setQuery('')
+      setShowAll(false)
       inputRef.current?.focus()
     }
   }, [open])
@@ -116,6 +119,17 @@ export default function MultiFilterSelect({
               )
             })}
           </ul>
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              className={`multi-filter-more ${showAll ? 'expanded' : ''}`}
+              onMouseDown={(e) => { e.preventDefault(); setShowAll((s) => !s); inputRef.current?.focus() }}
+              title={showAll ? `Ne montrer que les ${plural} ayant plus de ${minCount} vidéos` : `Afficher tous les ${plural}`}
+            >
+              <span className="multi-filter-more-icon">{showAll ? '−' : '+'}</span>
+              {showAll ? 'Afficher moins' : `Afficher tout (${hiddenCount} de plus)`}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -52,6 +52,8 @@ public class VideoResponseMapper {
         response.setArchived(video.getArchived());
         response.setViewCount(videoWatchLogRepository.countByVideoId(video.getId()));
         response.setComment(video.getComment());
+        response.setExported(Boolean.TRUE.equals(video.getExported()));
+        response.setLastWatchedAt(video.getLastWatchedAt());
         return response;
     }
 }

@@ -22,6 +22,7 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
           <option value="recent">Plus récent</option>
           <option value="oldest">Plus ancien</option>
           <option value="most-viewed">Plus vues</option>
+          <option value="least-viewed">Moins vues</option>
           <option value="longest">Plus longues</option>
         </select>
 

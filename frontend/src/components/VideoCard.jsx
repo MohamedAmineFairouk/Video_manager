@@ -42,6 +42,11 @@ function ArchivedBadge({ archived }) {
   return <span className="archived-badge" title="Vidéo archivée">📦</span>
 }
 
+function ExportedBadge({ exported }) {
+  if (!exported) return null
+  return <span className="exported-badge" title="Fichier exporté sur un autre disque : réintègre-le depuis Statistiques › Espace disque">📤 Exportée</span>
+}
+
 function ViewCount({ count }) {
   return <span className="view-count" title="Nombre de vues">👁 {count ?? 0}</span>
 }
@@ -163,7 +168,7 @@ const VideoCard = forwardRef(function VideoCard({
 
   if (layout === 'list') {
     return (
-      <div ref={ref} className={`video-list-item ${dragStateClass}`} onContextMenu={handleContextMenu} {...dragProps}>
+      <div ref={ref} className={`video-list-item ${dragStateClass} ${video.exported ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
         {menuNode}
         {draggable && <DragHandle />}
         {selectable && (
@@ -199,6 +204,7 @@ const VideoCard = forwardRef(function VideoCard({
             <DurationText durationMs={video.durationMs} />
             <ViewCount count={video.viewCount} />
             <ArchivedBadge archived={video.archived} />
+            <ExportedBadge exported={video.exported} />
           </div>
         </div>
         <div className="video-list-actions">
@@ -249,7 +255,7 @@ const VideoCard = forwardRef(function VideoCard({
       : null
 
   return (
-    <div ref={ref} className={`video-card ${dragStateClass}`} onContextMenu={handleContextMenu} {...dragProps}>
+    <div ref={ref} className={`video-card ${dragStateClass} ${video.exported ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
       {menuNode}
       {draggable && (
         <div className="drag-handle drag-handle-grid" title="Glisser pour réordonner">⠿</div>
@@ -285,6 +291,7 @@ const VideoCard = forwardRef(function VideoCard({
           <LevelStars level={video.sourceIndex} />
           <ViewCount count={video.viewCount} />
           <ArchivedBadge archived={video.archived} />
+          <ExportedBadge exported={video.exported} />
         </div>
       </div>
       <div className="video-duration" style={topRightAction ? { top: 32 } : undefined}>{formatDuration(video.durationMs)}</div>

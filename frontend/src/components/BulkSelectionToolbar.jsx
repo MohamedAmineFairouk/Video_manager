@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import AddToPlaylistPopover from './AddToPlaylistPopover'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
+import { toast } from '../toast'
 
 // Barre d'actions affichée en bas quand des vidéos sont sélectionnées :
 // file d'attente, ajout à une playlist, archivage. `onArchived(ids, archived)` met à jour la liste de la page.
@@ -19,7 +20,7 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
 
   const addSelectionToQueue = () => {
     addToQueue(selectedVideos)
-    onStatus(`${selected.size} vidéo(s) ajoutée(s) à la file d'attente.`)
+    toast.success(`${selected.size} vidéo${selected.size > 1 ? 's' : ''} ajoutée${selected.size > 1 ? 's' : ''} à la file d'attente`, { icon: '📥' })
   }
 
   const archiveSelection = async () => {
@@ -28,7 +29,7 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
     await api.post(`/videos/archive/set?archived=${archived}`, ids)
     onArchived(new Set(ids), archived)
     setSelected(new Set())
-    onStatus(`${ids.length} vidéo(s) ${archived ? 'archivée(s)' : 'désarchivée(s)'}.`)
+    toast.success(`${ids.length} vidéo${ids.length > 1 ? 's' : ''} ${archived ? 'archivée' : 'désarchivée'}${ids.length > 1 ? 's' : ''}`, { icon: '📦' })
   }
 
   return (

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import { useRouter } from '../router'
+import { toast } from '../toast'
 
 // Accordéon "Sélection" de la sidebar : tout sélectionner / annuler sur les vidéos affichées,
 // export M3U et création d'une playlist à partir de la sélection.
@@ -11,7 +12,7 @@ export default function SelectionAccordion({ selected, setSelected, visibleVideo
 
   const exportM3U = () => {
     const chosen = visibleVideos.filter((v) => selected.has(v.id))
-    if (!chosen.length) { onStatus('Veuillez sélectionner au moins une vidéo.'); return }
+    if (!chosen.length) { toast.info('Sélectionne au moins une vidéo'); return }
     let content = '#EXTM3U\n'
     chosen.forEach((v) => {
       content += `#EXTINF:${Math.floor((v.durationMs || 0) / 1000)},${v.title || 'Vidéo'}\n${v.url}\n`
@@ -23,7 +24,7 @@ export default function SelectionAccordion({ selected, setSelected, visibleVideo
     a.download = `arcad_playlist_${Date.now()}.m3u`
     a.click()
     URL.revokeObjectURL(url)
-    onStatus(`Playlist M3U exportée (${chosen.length} vidéo(s)).`)
+    toast.success('Playlist M3U exportée', { icon: '⬇', detail: `${chosen.length} vidéo${chosen.length > 1 ? 's' : ''}` })
   }
 
   const createPlaylistFromSelection = async () => {
@@ -37,7 +38,10 @@ export default function SelectionAccordion({ selected, setSelected, visibleVideo
       )
       setNewPlaylistName('')
       setSelected(new Set())
+      toast.success('Playlist créée', { icon: '🎞️', detail: `« ${name} » · ${selected.size} vidéo${selected.size > 1 ? 's' : ''}` })
       navigate(`/playlists/${playlist.id}`)
+    } catch (e) {
+      toast.error('Impossible de créer la playlist', { detail: e.message })
     } finally {
       setCreatingPlaylist(false)
     }

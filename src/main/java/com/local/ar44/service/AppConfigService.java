@@ -51,6 +51,14 @@ public class AppConfigService {
         repository.save(config);
     }
 
+    public AppConfig getConfig() {
+        return repository.findAll().stream().findFirst().orElseGet(AppConfig::new);
+    }
+
+    public AppConfig saveConfig(AppConfig config) {
+        return repository.save(config);
+    }
+
     public boolean login(String pin) {
         return verifyPin(pin);
     }

@@ -6,6 +6,7 @@ import Pagination from '../components/Pagination'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
+import { toast } from '../toast'
 
 export default function RecentlyPage() {
   const [videos, setVideos] = useState([])
@@ -43,6 +44,8 @@ export default function RecentlyPage() {
 
   const toggleFavorite = async (video) => {
     await api.get(`/videos/favorite/toggle?id=${video.id}`)
+    if (video.favorite) toast.info('Retirée des favoris', { icon: '♡' })
+    else toast.success('Ajoutée aux favoris', { icon: '♥' })
     setVideos((prev) => prev.map((v) => (v.id === video.id ? { ...v, favorite: !v.favorite } : v)))
   }
 

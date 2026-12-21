@@ -6,6 +6,7 @@ import Pagination from '../components/Pagination'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
+import { toast } from '../toast'
 
 export default function FavoritesPage() {
   const [videos, setVideos] = useState([])
@@ -43,6 +44,7 @@ export default function FavoritesPage() {
 
   const toggleFavorite = async (video) => {
     await api.get(`/videos/favorite/toggle?id=${video.id}`)
+    toast.info('Retirée des favoris', { icon: '♡' })
     // un-favoriting here removes it from this list entirely
     setVideos((prev) => prev.filter((v) => v.id !== video.id))
   }

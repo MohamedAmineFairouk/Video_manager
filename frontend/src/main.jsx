@@ -9,6 +9,10 @@ import './styles/themes.css'
 import './styles/global.css'
 import './styles/player.css'
 import './styles/playlists.css'
+import './styles/montage.css'
+import './styles/storage.css'
+import './styles/polish.css'
+import Toaster from './components/Toaster'
 
 applyTheme(savedTheme())
 
@@ -18,6 +22,7 @@ createRoot(document.getElementById('root')).render(
       <AuthProvider>
         <ViewPreferencesProvider>
           <App />
+          <Toaster />
         </ViewPreferencesProvider>
       </AuthProvider>
     </RouterProvider>

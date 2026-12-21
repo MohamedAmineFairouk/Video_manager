@@ -51,6 +51,13 @@ public class Video {
     private Boolean archived = false;
     private LocalDateTime archivedAt;
 
+    // Fichier déplacé sur un autre disque (gestion de l'espace) : la fiche reste, le fichier est ailleurs.
+    private Boolean exported = false;
+    private LocalDateTime exportedAt;
+    private Long exportedSize;
+    @Column(length = 1000)
+    private String exportedTo;
+
     @Column(columnDefinition = "TEXT")
     private String comment;
 }

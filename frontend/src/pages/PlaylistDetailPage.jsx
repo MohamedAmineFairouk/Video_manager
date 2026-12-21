@@ -11,6 +11,7 @@ import { api } from '../api/client'
 import { useRouter } from '../router'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
+import { toast } from '../toast'
 
 export default function PlaylistDetailPage({ playlistId }) {
   const [playlist, setPlaylist] = useState(null)
@@ -59,11 +60,13 @@ export default function PlaylistDetailPage({ playlistId }) {
     const updated = await api.put(`/playlists/${playlistId}`, { name })
     setPlaylist((p) => ({ ...p, name: updated.name }))
     setRenaming(false)
+    toast.success('Playlist renommée', { icon: '✏️', detail: updated.name })
   }
 
   const deletePlaylist = async () => {
     await api.del(`/playlists/${playlistId}`)
     setConfirmDeleteOpen(false)
+    toast.success('Playlist supprimée', { icon: '🗑️', detail: playlist?.name })
     navigate('/playlists')
   }
 
@@ -71,6 +74,7 @@ export default function PlaylistDetailPage({ playlistId }) {
     await api.del(`/playlists/${playlistId}/videos/${video.id}`)
     setPlaylist((p) => ({ ...p, videos: p.videos.filter((v) => v.id !== video.id), videoCount: p.videoCount - 1 }))
     setSelected((prev) => { const next = new Set(prev); next.delete(video.id); return next })
+    toast.info('Retirée de la playlist', { icon: '🎞️', detail: video.title || undefined })
   }
 
   const toggleSelect = (id) => {

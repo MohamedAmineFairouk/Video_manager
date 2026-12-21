@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '../api/client'
+import { toast } from '../toast'
 
 export default function AddToPlaylistPopover({ videoId, videoIds, anchorRef, onClose }) {
   const ids = videoIds && videoIds.length ? videoIds : (videoId != null ? [videoId] : [])
@@ -68,6 +69,7 @@ export default function AddToPlaylistPopover({ videoId, videoIds, anchorRef, onC
     if (isBulk) {
       setMemberIds((prev) => new Set(prev).add(playlist.id))
       await Promise.all(ids.map((id) => api.post(`/playlists/${playlist.id}/videos`, { videoId: id }).catch(() => {})))
+      toast.success(`${ids.length} vidéos ajoutées à la playlist`, { icon: '🎞️', detail: playlist.name })
       return
     }
     const isMember = memberIds.has(playlist.id)
@@ -76,10 +78,12 @@ export default function AddToPlaylistPopover({ videoId, videoIds, anchorRef, onC
       next.delete(playlist.id)
       setMemberIds(next)
       await api.del(`/playlists/${playlist.id}/videos/${ids[0]}`)
+      toast.info('Retirée de la playlist', { icon: '🎞️', detail: playlist.name })
     } else {
       next.add(playlist.id)
       setMemberIds(next)
       await api.post(`/playlists/${playlist.id}/videos`, { videoId: ids[0] })
+      toast.success('Ajoutée à la playlist', { icon: '🎞️', detail: playlist.name })
     }
   }
 
@@ -91,6 +95,7 @@ export default function AddToPlaylistPopover({ videoId, videoIds, anchorRef, onC
     setPlaylists((prev) => [created, ...prev])
     setMemberIds((prev) => new Set(prev).add(created.id))
     setNewName('')
+    toast.success('Playlist créée', { icon: '🎞️', detail: `« ${name} » · ${ids.length} vidéo${ids.length > 1 ? 's' : ''}` })
   }
 
   if (!pos) return null

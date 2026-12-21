@@ -55,6 +55,9 @@ npm run dev        # http://localhost:5173
 > De même, une vidéo créée en dev avec l'éditeur ✂ écrit son fichier, sa miniature et son
 > storyboard dans ces dossiers partagés (fichiers inconnus de la base prod) : les supprimer
 > après les tests.
+> Même chose pour le montage en mode « Remplacer l'original », « Remplacer le fichier » et
+> l'export vers un autre disque (Statistiques › Espace disque, bouton 📤 du lecteur) : ils déplacent
+> le vrai fichier. Ne les tester que sur des vidéos créées en dev.
 
 ## 2. Release (après validation)
 

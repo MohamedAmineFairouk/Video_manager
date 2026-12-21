@@ -18,6 +18,8 @@ public class VideoResponse {
     private Boolean archived;
     private Long viewCount;
     private String comment;
+    private Boolean exported;
+    private java.time.LocalDateTime lastWatchedAt;
 
     // getters/setters
 }

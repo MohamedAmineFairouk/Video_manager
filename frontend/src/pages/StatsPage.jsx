@@ -6,6 +6,8 @@ import PinInput from '../components/PinInput'
 import { api } from '../api/client'
 import { formatClock } from '../utils'
 import { THEMES, applyTheme, savedTheme } from '../themes'
+import { toast } from '../toast'
+import StorageSection from '../components/StorageSection'
 
 function StatCard({ label, value }) {
   return (
@@ -28,11 +30,10 @@ function ThemePicker() {
     setCurrent(applyTheme(id))
     try {
       await api.put(`/config/theme?name=${encodeURIComponent(id)}`)
-      setStatus('Thème enregistré ✔')
+      toast.success('Thème appliqué', { icon: '🎨', detail: THEMES.find((t) => t.id === id)?.name })
     } catch {
-      setStatus("Thème appliqué, mais pas enregistré sur le serveur")
+      toast.error("Thème appliqué, mais pas enregistré sur le serveur")
     }
-    setTimeout(() => setStatus(''), 2500)
   }
 
   return (
@@ -102,6 +103,7 @@ export default function StatsPage() {
     try {
       await api.post('/stats/reset', { pin: pinValue })
       setResetStatus('Statistiques réinitialisées ✔')
+      toast.success('Statistiques réinitialisées', { icon: '📊' })
       setResetPin('')
       setResetOpen(false)
       reload()
@@ -145,6 +147,7 @@ export default function StatsPage() {
     try {
       await api.post('/config/pin/change', { oldPin: oldPinValue, newPin: value })
       setPinChangeStatus('Code PIN mis à jour ✔')
+      toast.success('Code PIN mis à jour', { icon: '🔒' })
       setPinChangeOpen(false)
       resetPinChangeFlow()
     } catch (err) {
@@ -160,9 +163,11 @@ export default function StatsPage() {
     if (deleteTarget.type === 'creator') {
       await api.del(`/videos/creators/${deleteTarget.id}`)
       setCreators((prev) => prev.filter((c) => c.id !== deleteTarget.id))
+      toast.success('Créateur supprimé', { icon: '👤', detail: deleteTarget.name })
     } else {
       await api.del(`/videos/tags/${deleteTarget.id}`)
       setTags((prev) => prev.filter((t) => t.id !== deleteTarget.id))
+      toast.success('Tag supprimé', { icon: '🏷️', detail: deleteTarget.name })
     }
     setDeleteTarget(null)
   }
@@ -170,6 +175,7 @@ export default function StatsPage() {
   const confirmClearTagAssignments = async () => {
     const result = await api.post('/videos/tags/clear-assignments')
     setClearTagsStatus(`${result.videosUpdated} vidéo(s) mise(s) à jour ✔`)
+    toast.success('Tags retirés des vidéos', { icon: '🏷️', detail: `${result.videosUpdated} vidéo(s) mise(s) à jour` })
     setClearTagsOpen(false)
     setTimeout(() => setClearTagsStatus(''), 3000)
   }
@@ -177,6 +183,7 @@ export default function StatsPage() {
   const confirmUnarchiveAll = async () => {
     const result = await api.post('/videos/archive/unarchive-all')
     setUnarchiveStatus(`${result.videosUpdated} vidéo(s) désarchivée(s) ✔`)
+    toast.success('Vidéos désarchivées', { icon: '📦', detail: `${result.videosUpdated} vidéo(s)` })
     setUnarchiveOpen(false)
     setTimeout(() => setUnarchiveStatus(''), 3000)
   }
@@ -255,6 +262,11 @@ export default function StatsPage() {
               <StatCard label="Durée moyenne / vue" value={formatClock(stats.averageWatchSeconds ?? 0)} />
               <StatCard label="Vues aujourd'hui" value={stats.todayVideoViews ?? 0} />
               <StatCard label="Connexions aujourd'hui" value={stats.todayAppAccesses ?? 0} />
+            </div>
+
+            <div className="stats-section">
+              <h2 className="stats-section-title">💾 Espace disque</h2>
+              <StorageSection />
             </div>
 
             <div className="stats-section">

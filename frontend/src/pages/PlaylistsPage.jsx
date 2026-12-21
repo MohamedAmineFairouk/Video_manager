@@ -4,6 +4,8 @@ import Sidebar from '../components/Sidebar'
 import { api } from '../api/client'
 import { useRouter } from '../router'
 import { usePlayer } from '../context/PlayerContext'
+import { toast } from '../toast'
+import PlaylistGeneratorModal from '../components/PlaylistGeneratorModal'
 
 function PlaylistCoverCard({ playlist, onOpen, onContextMenu }) {
   const thumbs = playlist.thumbnailUrls || []
@@ -47,6 +49,7 @@ export default function PlaylistsPage() {
   const [loading, setLoading] = useState(true)
   const [menu, setMenu] = useState(null) // { playlist, pos }
   const [status, setStatus] = useState('')
+  const [generatorOpen, setGeneratorOpen] = useState(false)
   const { navigate } = useRouter()
   const { isOpen, openPlayer, addToQueue, playNext } = usePlayer()
 
@@ -63,12 +66,12 @@ export default function PlaylistsPage() {
     const { playlist } = menu
     setMenu(null)
     const { videos = [] } = await api.get(`/playlists/${playlist.id}`)
-    if (!videos.length) { setStatus(`La playlist "${playlist.name}" est vide.`); return }
+    if (!videos.length) { toast.info('Cette playlist est vide', { icon: '🎞️', detail: playlist.name }); return }
     // Lecteur fermé : il n'y a pas de file visible, on lance directement la playlist.
     if (action === 'play' || !isOpen) { openPlayer(videos, 0, { playlist: { id: playlist.id, name: playlist.name } }); return }
     if (action === 'next') playNext(videos)
     else addToQueue(videos)
-    setStatus(`${videos.length} vidéo(s) de "${playlist.name}" ajoutée(s) à la file d'attente.`)
+    toast.success(action === 'next' ? 'Lue juste après la vidéo en cours' : "Ajoutée à la file d'attente", { icon: '📥', detail: `${playlist.name} · ${videos.length} vidéo${videos.length > 1 ? 's' : ''}` })
   }
 
   return (
@@ -80,6 +83,13 @@ export default function PlaylistsPage() {
             <h1 className="page-title">Playlists</h1>
             <p className="page-subtitle">Organise tes vidéos comme sur YouTube</p>
           </div>
+          <button type="button" className="gen-open-btn" onClick={() => setGeneratorOpen(true)}>
+            <span className="gen-open-icon">🎲</span>
+            <span className="gen-open-text">
+              <b>Générer une playlist</b>
+              <small>Tags dans l’ordre · moins vues · bien notées</small>
+            </span>
+          </button>
         </div>
 
         {status && <div className="status">{status}</div>}
@@ -99,6 +109,14 @@ export default function PlaylistsPage() {
           ))}
         </div>
       </main>
+
+      {generatorOpen && (
+        <PlaylistGeneratorModal
+          onClose={() => setGeneratorOpen(false)}
+          onCreated={(created) => { setGeneratorOpen(false); navigate(`/playlists/${created.id}`) }}
+          onPlay={(list) => { setGeneratorOpen(false); openPlayer(list, 0) }}
+        />
+      )}
 
       {menu && <PlaylistCardMenu pos={menu.pos} onAction={runAction} onClose={() => setMenu(null)} />}
     </div>
