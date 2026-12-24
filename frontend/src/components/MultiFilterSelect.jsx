@@ -76,7 +76,7 @@ export default function MultiFilterSelect({
 
   return (
     <div className="creator-filter-select creator-combo" ref={rootRef}>
-      <button type="button" className={`creator-combo-trigger ${values.length ? 'has-value' : ''}`} onClick={() => setOpen((o) => !o)} title={triggerTitle}>
+      <button type="button" className={`creator-combo-trigger ${values.length ? 'has-value' : ''}`} aria-expanded={open} onClick={() => setOpen((o) => !o)} title={triggerTitle}>
         <span className="creator-combo-label">{triggerLabel}</span>
         {values.length === 1 && <span className="creator-count-badge">{countOf(values[0])}</span>}
         <span className="creator-combo-caret">▾</span>

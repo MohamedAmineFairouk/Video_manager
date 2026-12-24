@@ -1,14 +1,53 @@
 import { useEffect, useState } from 'react'
 import { Link, useRouter } from '../router'
-import { useAuth } from '../context/AuthContext'
 import { api } from '../api/client'
 
 const TILE_ITEMS = [
   { to: '/', label: 'Bibliothèque', icon: '🎬' },
-  { to: '/favorites', label: 'Favoris', icon: '♥' },
   { to: '/playlists', label: 'Playlists', icon: '🎞️' },
-  { to: '/recently', label: 'Récemment vus', icon: '🕘' },
 ]
+
+// Pages secondaires, sur une ligne repliable sous les tuiles.
+const MORE_ITEMS = [
+  { to: '/favorites', label: 'Favoris', icon: '♥' },
+  { to: '/recently', label: 'Récents', title: 'Récemment vus', icon: '🕘' },
+]
+const MORE_OPEN_KEY = 'ar44.sidebar.moreOpen'
+
+function MoreLinks({ path }) {
+  // Mémorisé : la barre latérale est recréée à chaque changement de page.
+  const [open, setOpen] = useState(() => localStorage.getItem(MORE_OPEN_KEY) === '1')
+  const hasActive = MORE_ITEMS.some((item) => item.to === path)
+
+  const toggle = () => {
+    localStorage.setItem(MORE_OPEN_KEY, open ? '0' : '1')
+    setOpen(!open)
+  }
+
+  return (
+    <div className={`nav-more ${open ? 'open' : ''}`}>
+      <div className="nav-more-body">
+        <div className="nav-more-row">
+          {MORE_ITEMS.map((item) => (
+            <Link key={item.to} to={item.to} title={item.title} className={`nav-more-link ${path === item.to ? 'active' : ''}`}>
+              <span>{item.icon}</span>{item.label}
+            </Link>
+          ))}
+        </div>
+      </div>
+      <button
+        type="button"
+        className={`nav-more-toggle ${hasActive && !open ? 'has-active' : ''}`}
+        aria-expanded={open}
+        aria-label={open ? 'Réduire' : 'Afficher Favoris et Récemment vus'}
+        title={open ? 'Réduire' : 'Afficher Favoris et Récemment vus'}
+        onClick={toggle}
+      >
+        <svg viewBox="0 0 12 8" width="12" height="8" aria-hidden="true"><path d="M1 1.5 6 6.5 11 1.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+    </div>
+  )
+}
 
 function RecentPlaylists() {
   const [playlists, setPlaylists] = useState([])
@@ -45,24 +84,10 @@ function RecentPlaylists() {
 }
 
 export default function Sidebar({ children }) {
-  const { path, navigate } = useRouter()
-  const { logout } = useAuth()
-
-  const handleLogout = async () => {
-    if (!confirm('Êtes-vous sûr de vouloir vous déconnecter ?')) return
-    await logout()
-    navigate('/login')
-  }
+  const { path } = useRouter()
 
   return (
     <div className="sidebar">
-      <div className="brand-row">
-        <img src="/2938237.png" alt="icon" className="brand-logo" />
-        <span className="brand-name">Ar44</span>
-        <button className="icon-round-btn" style={{ marginLeft: 'auto' }} title="Statistiques" onClick={() => navigate('/stats')}>📊</button>
-        <button className="icon-round-btn danger" title="Déconnexion" onClick={handleLogout}>✕</button>
-      </div>
-
       <div className="nav-tile-grid">
         {TILE_ITEMS.map((item) => (
           <Link key={item.to} to={item.to} className={`nav-tile ${path === item.to ? 'active' : ''}`}>
@@ -71,6 +96,7 @@ export default function Sidebar({ children }) {
           </Link>
         ))}
       </div>
+      <MoreLinks path={path} />
 
       {children}
 

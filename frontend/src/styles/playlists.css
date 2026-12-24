@@ -490,3 +490,14 @@
 }
 .gen-segment-icon { font-size: 15px; line-height: 1.2; }
 .gen-segment small { font-size: 10px; font-weight: 600; opacity: 0.75; font-variant-numeric: tabular-nums; }
+
+/* Étiquette affichée sous la souris pendant le déplacement de plusieurs vidéos */
+.drag-group-ghost {
+    position: fixed; top: -200px; left: 0;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: rgb(var(--c-a-strong));
+    color: #fff;
+    font-size: 14px; font-weight: 800;
+    white-space: nowrap;
+}

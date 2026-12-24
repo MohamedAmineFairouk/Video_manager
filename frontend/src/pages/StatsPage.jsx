@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Sidebar from '../components/Sidebar'
+import PageHeader from '../components/PageHeader'
 import BarChart from '../components/BarChart'
 import ConfirmModal from '../components/ConfirmModal'
 import PinInput from '../components/PinInput'
@@ -192,6 +193,7 @@ export default function StatsPage() {
     <div className="app">
       <Sidebar />
       <main className="content">
+        <PageHeader />
         <div className="stats-page-header">
           <h1 className="page-title" style={{ margin: 0 }}>Statistiques</h1>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>

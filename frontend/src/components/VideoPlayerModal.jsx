@@ -687,8 +687,6 @@ export default function VideoPlayerModal() {
                 <div className="yt-actions">
                   <div className="yt-actions-left">
                     <button className="yt-btn yt-btn-icon" title={isPlaying ? 'Pause' : 'Lecture'} onClick={playOrPause}>{isPlaying ? '⏸' : '▶'}</button>
-                    <button className="yt-btn yt-btn-icon" title="Reculer de 10s" onClick={() => seekBy(-10)}>⏪</button>
-                    <button className="yt-btn yt-btn-icon" title="Avancer de 10s" onClick={() => seekBy(10)}>⏩</button>
                     <button className="yt-btn yt-btn-icon" title="Vidéo précédente" disabled={index <= 0} onClick={() => handleGoTo(index - 1)}>⏮</button>
                     <button className="yt-btn yt-btn-icon" title="Vidéo suivante" disabled={index >= queue.length - 1} onClick={() => handleGoTo(index + 1)}>⏭</button>
                     <button className="yt-btn yt-btn-icon" title={volumePrefs.muted ? 'Activer le son' : 'Couper le son'} onClick={toggleMute}>{volumePrefs.muted ? '🔇' : '🔊'}</button>

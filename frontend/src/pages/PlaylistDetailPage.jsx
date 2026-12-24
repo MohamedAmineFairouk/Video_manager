@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Sidebar from '../components/Sidebar'
+import PageHeader from '../components/PageHeader'
 import VideoGrid from '../components/VideoGrid'
 import ViewToggle from '../components/ViewToggle'
 import ConfirmModal from '../components/ConfirmModal'
@@ -85,9 +86,46 @@ export default function PlaylistDetailPage({ playlistId }) {
     })
   }
 
-  const reorder = async (newVideos) => {
+  // Les enregistrements se suivent un par un : des clics rapides ne peuvent pas s'écraser dans le désordre.
+  const reorderQueueRef = useRef(Promise.resolve())
+  const reorder = (newVideos) => {
     setPlaylist((p) => ({ ...p, videos: newVideos }))
-    await api.post(`/playlists/${playlistId}/reorder`, newVideos.map((v) => v.id))
+    const ids = newVideos.map((v) => v.id)
+    reorderQueueRef.current = reorderQueueRef.current
+      .then(() => api.post(`/playlists/${playlistId}/reorder`, ids))
+      .then(() => true, (e) => {
+        toast.error('Ordre non enregistré', { detail: e.message })
+        load()
+        return false
+      })
+    return reorderQueueRef.current
+  }
+
+  // Envoie la sélection au début / à la fin de la playlist, en gardant son ordre.
+  const moveSelectionToEdge = async (toTop) => {
+    const moved = playlistVideos.filter((v) => selected.has(v.id))
+    const rest = playlistVideos.filter((v) => !selected.has(v.id))
+    if (!moved.length) return
+    const saved = await reorder(toTop ? [...moved, ...rest] : [...rest, ...moved])
+    if (saved) {
+      const s = moved.length > 1 ? 's' : ''
+      toast.success(`${moved.length} vidéo${s} déplacée${s} ${toTop ? 'au début' : 'à la fin'}`, { icon: toTop ? '⏫' : '⏬' })
+    }
+  }
+
+  // Monte (-1) ou descend (+1) la sélection d'une place.
+  const moveSelectionBy = (dir) => {
+    const next = [...playlistVideos]
+    const indexes = next.map((_, i) => i)
+    if (dir > 0) indexes.reverse()
+    let changed = false
+    indexes.forEach((i) => {
+      const j = i + dir
+      if (!selected.has(next[i].id) || !next[j] || selected.has(next[j].id)) return
+      ;[next[i], next[j]] = [next[j], next[i]]
+      changed = true
+    })
+    if (changed) reorder(next)
   }
 
   // Le lecteur enchaîne les vidéos telles qu'affichées (filtrées et triées).
@@ -111,9 +149,7 @@ export default function PlaylistDetailPage({ playlistId }) {
         {playlist && <SelectionAccordion selected={selected} setSelected={setSelected} visibleVideos={filtered} onStatus={setStatus} />}
       </Sidebar>
       <main className="content">
-        <div className="brand-row">
-          <img src="/2938237.png" alt="icon" className="brand-logo" />
-          <span className="brand-name" style={{ fontSize: '2.1rem' }}>Ar44</span>
+        <PageHeader>
           <div className="nav-search-wrap">
             <span className="nav-search-icon">🔍</span>
             <input
@@ -127,7 +163,7 @@ export default function PlaylistDetailPage({ playlistId }) {
               <button type="button" className="nav-search-clear" onClick={() => setSearch('')}>✕</button>
             )}
           </div>
-        </div>
+        </PageHeader>
 
         <button className="btn-secondary" style={{ width: 'auto', marginBottom: 14 }} onClick={() => navigate('/playlists')}>← Playlists</button>
 
@@ -190,7 +226,12 @@ export default function PlaylistDetailPage({ playlistId }) {
         setSelected={setSelected}
         onArchived={(ids, archived) => setPlaylist((p) => ({ ...p, videos: p.videos.map((v) => (ids.has(v.id) ? { ...v, archived } : v)) }))}
         onStatus={setStatus}
-      />
+      >
+        <button type="button" className="bulk-toolbar-btn" title="Déplacer la sélection au début de la playlist" onClick={() => moveSelectionToEdge(true)}>⏫ Début</button>
+        {isUnfiltered && <button type="button" className="bulk-toolbar-btn" title="Monter la sélection d'une place" onClick={() => moveSelectionBy(-1)}>▲</button>}
+        {isUnfiltered && <button type="button" className="bulk-toolbar-btn" title="Descendre la sélection d'une place" onClick={() => moveSelectionBy(1)}>▼</button>}
+        <button type="button" className="bulk-toolbar-btn" title="Déplacer la sélection à la fin de la playlist" onClick={() => moveSelectionToEdge(false)}>⏬ Fin</button>
+      </BulkSelectionToolbar>
 
       <ConfirmModal
         open={confirmDeleteOpen}

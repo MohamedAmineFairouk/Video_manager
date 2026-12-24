@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import Sidebar from '../components/Sidebar'
+import PageHeader from '../components/PageHeader'
 import VideoGrid from '../components/VideoGrid'
 import VideoCarousel from '../components/VideoCarousel'
 import ViewToggle from '../components/ViewToggle'
@@ -101,9 +102,7 @@ export default function LibraryPage() {
       </Sidebar>
 
       <main className="content">
-        <div className="brand-row">
-          <img src="/2938237.png" alt="icon" className="brand-logo" />
-          <span className="brand-name" style={{ fontSize: '2.1rem' }}>Ar44</span>
+        <PageHeader>
           <div className="nav-search-wrap">
             <span className="nav-search-icon">🔍</span>
             <input
@@ -117,7 +116,7 @@ export default function LibraryPage() {
               <button type="button" className="nav-search-clear" onClick={() => setSearch('')}>✕</button>
             )}
           </div>
-        </div>
+        </PageHeader>
 
         <VideoCarousel videos={carouselVideos} onOpen={(v) => handleOpen(v, carouselVideos)} onPlayNext={playNext} onAddToQueue={addToQueue} />
 

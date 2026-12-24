@@ -1035,53 +1035,10 @@ button, input, select {
     gap: 8px;
 }
 
-.filter-reset-btn {
-    background: rgb(var(--c-p) / 0.15);
-    border: 1px solid rgb(var(--c-p) / 0.35);
-    color: rgb(var(--c-p-lighter));
-    border-radius: 6px;
-    width: 24px;
-    height: 24px;
-    font-size: 13px;
-    line-height: 1;
-    cursor: pointer;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    transition: transform 0.25s ease, background 0.2s ease;
-}
-
-.filter-reset-btn:hover {
-    background: rgb(var(--c-p) / 0.3);
-    transform: rotate(-90deg);
-}
-
-.selector-compact {
-    width: 100%;
-    padding: 7px 8px;
-    border: 1px solid rgb(var(--c-muted) / 0.3);
-    background: rgb(var(--c-surf) / 0.6);
-    color: var(--text);
-    border-radius: 7px;
-    font-size: 12.5px;
-    outline: none;
-    transition: border-color 0.15s ease;
-}
-
-.selector-compact:focus { border-color: var(--blue); }
-
 .filter-select-row {
     display: flex;
     gap: 8px;
     align-items: stretch;
-}
-
-.filter-select-row .sort-select {
-    flex: 0 0 58px;
-    width: auto;
-    text-align: center;
-    font-size: 15px;
-    padding: 7px 4px;
 }
 
 .filter-select-row .creator-filter-select {
@@ -1223,74 +1180,9 @@ button, input, select {
     font-size: 13px;
 }
 
-.filter-row-split {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-}
-
-.filter-stars-compact {
-    display: flex;
-    gap: 2px;
-}
-
-.filter-stars-compact .star {
-    font-size: 16px;
-    cursor: pointer;
-    transition: transform 0.15s ease;
-}
-
-.filter-stars-compact .star:hover { transform: scale(1.2); }
-
-.filter-favorite-toggle {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    padding: 5px 10px;
-    border-radius: 20px;
-    border: 1px solid rgb(var(--c-muted) / 0.3);
-    background: rgb(var(--c-surf) / 0.6);
-    font-size: 11px;
-    font-weight: 600;
-    cursor: pointer;
-    color: var(--muted);
-    transition: all 0.2s ease;
-    user-select: none;
-    white-space: nowrap;
-}
-
-.filter-favorite-toggle.active {
-    border-color: rgba(244, 63, 94, 0.6);
-    background: rgba(244, 63, 94, 0.15);
-    color: #fda4af;
-}
-
-.filter-favorite-toggle input { display: none; }
-
-.filter-favorite-toggle:active { transform: scale(0.93); }
-
-.filter-archived-toggle {
-    margin-left: 8px;
-    padding: 3px 8px;
-    font-size: 13px;
-}
-
-.filter-archived-toggle.active {
-    border-color: rgb(var(--c-p) / 0.6);
-    background: rgb(var(--c-p) / 0.15);
-    color: rgb(var(--c-p-lighter));
-}
-
 .archived-badge {
     font-size: 12px;
     filter: grayscale(0.15);
-}
-
-.filter-favorite-reset-group {
-    display: flex;
-    align-items: center;
-    gap: 6px;
 }
 
 /* Sidebar recent playlists */

@@ -97,6 +97,11 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
   const isUnfiltered = sort === 'none' && creatorFilter.length === 0 && tagFilter.length === 0
     && !levelFilter && !favoriteOnly && archivedFilter === 'show' && !search.trim()
 
+  // Nombre de filtres actifs (hors tri et recherche) et présence d'un réglage à réinitialiser.
+  const activeCount = (creatorFilter.length > 0) + (tagFilter.length > 0) + !!levelFilter + favoriteOnly
+    + (archivedFilter !== defaultArchived)
+  const canReset = activeCount > 0 || sort !== defaultSort
+
   const resetFilters = () => {
     setCreatorFilter([]); setCreatorMatch('any'); setTagFilter([]); setLevelFilter(null); setFavoriteOnly(false)
     setArchivedFilter(defaultArchived); setSort(defaultSort); onFilterChange?.()
@@ -113,7 +118,7 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
   }
 
   return {
-    filtered, isUnfiltered, creatorCounts, creatorExtraOptions,
+    videos, filtered, isUnfiltered, activeCount, canReset, creatorCounts, creatorExtraOptions,
     sort, setSort,
     creatorFilter, setCreatorFilter: changed(setCreatorFilter),
     creatorMatch, setCreatorMatch: changed(setCreatorMatch),

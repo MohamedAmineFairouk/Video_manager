@@ -6,7 +6,8 @@ import { toast } from '../toast'
 
 // Barre d'actions affichée en bas quand des vidéos sont sélectionnées :
 // file d'attente, ajout à une playlist, archivage. `onArchived(ids, archived)` met à jour la liste de la page.
-export default function BulkSelectionToolbar({ videos, selected, setSelected, onArchived, onStatus }) {
+// `children` : actions propres à la page (ex. déplacer dans la playlist).
+export default function BulkSelectionToolbar({ videos, selected, setSelected, onArchived, onStatus, children }) {
   const [showBulkPlaylist, setShowBulkPlaylist] = useState(false)
   const bulkPlaylistBtnRef = useRef(null)
   const { addToQueue } = usePlayer()
@@ -35,6 +36,7 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
   return (
     <div className="bulk-toolbar">
       <span className="bulk-toolbar-count">{selected.size} vidéo{selected.size > 1 ? 's' : ''} sélectionnée{selected.size > 1 ? 's' : ''}</span>
+      {children}
       <button type="button" className="bulk-toolbar-btn" onClick={addSelectionToQueue}>📥 File d'attente</button>
       <button
         type="button"

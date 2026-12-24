@@ -12,6 +12,7 @@ import './styles/playlists.css'
 import './styles/montage.css'
 import './styles/storage.css'
 import './styles/polish.css'
+import './styles/filters.css'
 import Toaster from './components/Toaster'
 
 applyTheme(savedTheme())

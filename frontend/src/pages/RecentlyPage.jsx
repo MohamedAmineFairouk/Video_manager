@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import Sidebar from '../components/Sidebar'
+import PageHeader from '../components/PageHeader'
 import VideoGrid from '../components/VideoGrid'
 import ViewToggle from '../components/ViewToggle'
 import Pagination from '../components/Pagination'
@@ -53,6 +54,7 @@ export default function RecentlyPage() {
     <div className="app">
       <Sidebar />
       <main className="content">
+        <PageHeader />
         <div className="list-controls">
           <div>
             <h1 className="page-title" style={{ marginBottom: 4 }}>Récemment vus</h1>

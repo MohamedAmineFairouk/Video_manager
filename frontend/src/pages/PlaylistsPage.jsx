@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Sidebar from '../components/Sidebar'
+import PageHeader from '../components/PageHeader'
 import { api } from '../api/client'
 import { useRouter } from '../router'
 import { usePlayer } from '../context/PlayerContext'
@@ -78,6 +79,7 @@ export default function PlaylistsPage() {
     <div className="app">
       <Sidebar />
       <main className="content">
+        <PageHeader />
         <div className="playlist-header">
           <div>
             <h1 className="page-title">Playlists</h1>
