@@ -1,14 +1,17 @@
 import { useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import AddToPlaylistPopover from './AddToPlaylistPopover'
+import { ExportSelectionDialog } from './ExportDialog'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { toast } from '../toast'
 
 // Barre d'actions affichée en bas quand des vidéos sont sélectionnées :
-// lire ensuite, file d'attente, ajout à une playlist, archivage. `onArchived(ids, archived)` met à jour la liste de la page.
+// lire ensuite, file d'attente, ajout à une playlist, export, archivage. `onArchived(ids, archived)` met à jour la liste de la page.
 // `children` : actions propres à la page (ex. déplacer dans la playlist).
 export default function BulkSelectionToolbar({ videos, selected, setSelected, onArchived, onStatus, children }) {
   const [showBulkPlaylist, setShowBulkPlaylist] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const bulkPlaylistBtnRef = useRef(null)
   const { addToQueue, playNext } = usePlayer()
 
@@ -58,6 +61,8 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
           onClose={() => setShowBulkPlaylist(false)}
         />
       )}
+      <button type="button" className="bulk-toolbar-btn" title="Expédier ou copier dans le cloud, ou déplacer sur l’autre disque" onClick={() => setExporting(true)}>☁️ Exporter</button>
+      {exporting && createPortal(<ExportSelectionDialog videos={selectedVideos} onClose={() => setExporting(false)} onDone={() => { setExporting(false); setSelected(new Set()) }} />, document.body)}
       <button
         type="button"
         className="bulk-toolbar-btn"

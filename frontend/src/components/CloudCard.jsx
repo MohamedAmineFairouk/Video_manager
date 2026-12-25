@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
+import { watchStorageJob } from '../storageJob'
 import { toast } from '../toast'
 import ConfirmModal from './ConfirmModal'
 import PinInput from './PinInput'
@@ -75,7 +76,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
   // Pendant l'autorisation (autre onglet), on guette la connexion.
   useEffect(() => {
     if (!waiting) return undefined
-    if (status?.connected && !status.error) { setWaiting(false); toast.success('Google Drive connecté', { icon: '☁️', detail: status.email }); return undefined }
+    if (status?.connected && !status.error) { setWaiting(false); watchStorageJob(); toast.success('Google Drive connecté', { icon: '☁️', detail: status.email }); return undefined }
     const id = setInterval(() => refreshRef.current(), 2000)
     const stop = setTimeout(() => setWaiting(false), 15 * 60000)
     return () => { clearInterval(id); clearTimeout(stop) }

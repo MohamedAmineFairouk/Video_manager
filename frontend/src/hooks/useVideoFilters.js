@@ -16,6 +16,8 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
   // 'hide' = masque les archivées, 'show' = affiche toutes (archivées incluses),
   // 'only' = n'affiche que les archivées. Le bouton 📦 fait défiler ces 3 états au clic.
   const [archivedFilter, setArchivedFilter] = useState(defaultArchived)
+  // Exportées = plus sur ce PC (cloud ou autre disque) ; une vidéo seulement copiée n'en fait pas partie.
+  const [exportedFilter, setExportedFilter] = useState('show')
   const [search, setSearch] = useState('')
 
   const changed = (setter) => (value) => { setter(value); onFilterChange?.() }
@@ -65,6 +67,9 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     if (archivedFilter === 'hide') list = list.filter((v) => !v.archived)
     else if (archivedFilter === 'only') list = list.filter((v) => v.archived)
 
+    if (exportedFilter === 'hide') list = list.filter((v) => !v.exported)
+    else if (exportedFilter === 'only') list = list.filter((v) => v.exported)
+
     const query = search.trim().toLowerCase()
     if (query) {
       list = list.filter((v) => {
@@ -91,20 +96,20 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
       default: break
     }
     return sorted
-  }, [videos, creatorFilter, creatorMatch, tagFilter, levelFilter, favoriteOnly, archivedFilter, search, sort])
+  }, [videos, creatorFilter, creatorMatch, tagFilter, levelFilter, favoriteOnly, archivedFilter, exportedFilter, search, sort])
 
   // Vrai quand la liste affichée est exactement la liste d'origine (aucun filtre, tri d'origine).
   const isUnfiltered = sort === 'none' && creatorFilter.length === 0 && tagFilter.length === 0
-    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && !search.trim()
+    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && exportedFilter === 'show' && !search.trim()
 
   // Nombre de filtres actifs (hors tri et recherche) et présence d'un réglage à réinitialiser.
   const activeCount = (creatorFilter.length > 0) + (tagFilter.length > 0) + !!levelFilter + favoriteOnly
-    + (archivedFilter !== defaultArchived)
+    + (archivedFilter !== defaultArchived) + (exportedFilter !== 'show')
   const canReset = activeCount > 0 || sort !== defaultSort
 
   const resetFilters = () => {
     setCreatorFilter([]); setCreatorMatch('any'); setTagFilter([]); setLevelFilter(null); setFavoriteOnly(false)
-    setArchivedFilter(defaultArchived); setSort(defaultSort); onFilterChange?.()
+    setArchivedFilter(defaultArchived); setExportedFilter('show'); setSort(defaultSort); onFilterChange?.()
   }
 
   const toggleTagFilter = (tag) => {
@@ -117,6 +122,11 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     onFilterChange?.()
   }
 
+  const cycleExportedFilter = () => {
+    setExportedFilter((prev) => (prev === 'show' ? 'only' : prev === 'only' ? 'hide' : 'show'))
+    onFilterChange?.()
+  }
+
   return {
     videos, filtered, isUnfiltered, activeCount, canReset, creatorCounts, creatorExtraOptions,
     sort, setSort,
@@ -126,6 +136,7 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     levelFilter, setLevelFilter: changed(setLevelFilter),
     favoriteOnly, setFavoriteOnly: changed(setFavoriteOnly),
     archivedFilter, cycleArchivedFilter,
+    exportedFilter, cycleExportedFilter,
     search, setSearch: changed(setSearch),
     resetFilters,
   }

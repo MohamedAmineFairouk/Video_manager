@@ -8,27 +8,31 @@ import { toast } from './toast'
 const POLL_MS = 700
 const DONE = {
   export: { icon: '📤', one: 'vidéo exportée', many: 'vidéos exportées' },
-  backup: { icon: '☁️', one: 'vidéo copiée dans le cloud', many: 'vidéos copiées dans le cloud' },
-  cloud: { icon: '🚀', one: 'vidéo expédiée dans le cloud', many: 'vidéos expédiées dans le cloud' },
+  queue: { one: 'vidéo envoyée dans le cloud', many: 'vidéos envoyées dans le cloud' },
   'cloud-remove': { icon: '🗑️', one: 'vidéo supprimée du cloud', many: 'vidéos supprimées du cloud' },
   reintegrate: { icon: '📥', one: 'vidéo récupérée', many: 'vidéos récupérées' },
 }
 
 let job = null // tâche en cours, sinon null
+let queue = null // file des envois vers le cloud, null tant qu'elle n'a pas été lue
 let timer = null
+let polling = false
+let version = 0 // change à chaque action : une réponse demandée avant est périmée
 let finishedCount = 0
-let state = { job, finishedCount }
+let sentCount = 0
+let sentInARow = 0
+let state = { job, finishedCount, queue, sentCount }
 const listeners = new Set()
 
 function publish() {
-  state = { job, finishedCount }
+  state = { job, finishedCount, queue, sentCount }
   listeners.forEach((fn) => fn())
 }
 
 function notifyEnd(j) {
   const d = DONE[j.kind] || DONE.export
   if (j.ok) {
-    const text = `${j.ok} ${j.ok > 1 ? d.many : d.one}`
+    const text = plural(j.ok, d)
     toast.success(text, { icon: d.icon, duration: 8000 })
     notifySystem('Terminé', text)
   }
@@ -38,36 +42,96 @@ function notifyEnd(j) {
   window.dispatchEvent(new Event('ar44:videos-changed'))
 }
 
-async function poll() {
-  timer = null
-  let next
-  try { next = await api.get('/storage/job') } catch { if (job) schedule(); return }
-  const running = next && typeof next === 'object' && !next.finished
-  if (running) {
-    job = next
-    publish()
-    schedule()
-  } else if (job) {
-    job = null
-    finishedCount += 1
-    publish()
-    if (next && typeof next === 'object') notifyEnd(next)
+function plural(n, d) { return `${n} ${n > 1 ? d.many : d.one}` }
+
+// File des envois vers le cloud : signale chaque vidéo partie, la fin, une pause et les échecs.
+function followQueue(next) {
+  const prev = queue
+  queue = next
+  if (!prev) return
+  const sent = Math.max(0, next.sent - prev.sent) // le compteur repart à zéro si le serveur redémarre
+  sentInARow += sent
+  if (sent) {
+    sentCount += sent
+    window.dispatchEvent(new Event('ar44:videos-changed'))
+  }
+  const errors = (q) => q.items.filter((v) => v.status === 'error')
+  const old = new Set(errors(prev).map((v) => v.id))
+  const failed = errors(next).filter((v) => !old.has(v.id))
+  if (failed.length) toast.error(`${failed.length} envoi${failed.length > 1 ? 's' : ''} en échec`, { icon: '⚠️', detail: failed.map((v) => `${v.title} : ${v.error}`).join('\n'), duration: 12000 })
+  if (next.state !== prev.state && next.state === 'blocked') {
+    toast.error('Envois en pause', { icon: '⏸️', detail: next.reason, duration: 12000 })
+    notifySystem('Envois en pause', next.reason)
+  }
+  if (next.state === 'idle' && sentInARow) {
+    const text = plural(sentInARow, DONE.queue)
+    sentInARow = 0
+    toast.success(text, { icon: '☁️', duration: 8000 })
+    notifySystem('Terminé', text)
   }
 }
 
-function schedule() {
-  if (!timer) timer = setTimeout(poll, POLL_MS)
+async function poll() {
+  timer = null
+  polling = true
+  const asked = version
+  let next
+  let nextQueue
+  try {
+    [next, nextQueue] = await Promise.all([api.get('/storage/job'), api.get('/cloud/queue')])
+  } catch {
+    polling = false
+    if (job || queueActive()) schedule(5000)
+    return
+  }
+  polling = false
+  if (asked !== version) { poll(); return }
+  const running = next && typeof next === 'object' && !next.finished
+  const ended = !running && job
+  if (running) job = next
+  else if (ended) {
+    job = null
+    finishedCount += 1
+  }
+  followQueue(nextQueue)
+  publish()
+  if (ended && next && typeof next === 'object') notifyEnd(next)
+  if (job || queue.state === 'running') schedule()
+  else if (queue.state === 'waiting') schedule(3000)
+}
+
+const queueActive = () => queue?.state === 'running' || queue?.state === 'waiting'
+
+function schedule(delay = POLL_MS) {
+  if (!timer && !polling) timer = setTimeout(poll, delay)
 }
 
 export function watchStorageJob() {
-  if (!timer) poll()
+  clearTimeout(timer)
+  timer = null
+  if (!polling) poll()
 }
 
-/** Lance une tâche (export, cloud, réintégration) et la suit. */
+async function changeQueue(path, body) {
+  const next = await api.post(path, body)
+  version += 1
+  followQueue(next)
+  publish()
+  watchStorageJob()
+}
+
+/** Ajoute des vidéos à la file d'envoi. keepLocal = false : supprimées du PC une fois envoyées. */
+export const sendToCloudQueue = (ids, keepLocal) => changeQueue('/cloud/upload', { ids, keepLocal })
+/** Reprend la file et relance les vidéos en échec (toutes si ids est vide). */
+export const retryCloudQueue = (ids) => changeQueue('/cloud/queue/retry', { ids })
+export const removeFromCloudQueue = (ids) => changeQueue('/cloud/queue/remove', { ids })
+
+/** Lance une tâche (export, suppression du cloud, réintégration) et la suit. */
 export async function startStorageJob(path, body) {
   job = await api.post(path, body)
+  version += 1
   publish()
-  schedule()
+  watchStorageJob()
 }
 
 /** Le fichier n'est plus sur ce PC mais une copie est dans le cloud. */
@@ -85,13 +149,13 @@ export async function recoverVideos(videos) {
   }
 }
 
-/** Change chaque fois qu'une vidéo est revenue sur le PC : signal pour rafraîchir une liste affichée. */
+/** Change chaque fois qu'une vidéo est partie du PC ou y est revenue : signal pour rafraîchir une liste affichée. */
 export function useRecoveredTick() {
-  const { job: j, finishedCount: n } = useStorageJob()
-  return `${n}-${j?.kind === 'reintegrate' ? j.ok : 0}`
+  const { job: j, finishedCount: n, sentCount: s } = useStorageJob()
+  return `${n}-${s}-${j?.kind === 'reintegrate' ? j.ok : 0}`
 }
 
-/** { job, finishedCount } : finishedCount change à chaque tâche terminée (pour recharger une liste). */
+/** { job, finishedCount, queue, sentCount } : les compteurs changent quand une tâche ou un envoi se termine (pour recharger une liste). */
 export function useStorageJob() {
   return useSyncExternalStore((fn) => { listeners.add(fn); return () => listeners.delete(fn) }, () => state)
 }

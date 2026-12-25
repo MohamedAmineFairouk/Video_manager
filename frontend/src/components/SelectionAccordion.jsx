@@ -1,13 +1,16 @@
 import { useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../api/client'
 import { useRouter } from '../router'
 import { toast } from '../toast'
+import { ExportSelectionDialog } from './ExportDialog'
 
 // Accordéon "Sélection" de la sidebar : tout sélectionner / annuler sur les vidéos affichées,
-// création d'une playlist à partir de la sélection.
-export default function SelectionAccordion({ selected, setSelected, visibleVideos, onStatus }) {
+// export et création d'une playlist à partir de la sélection (`videos` : toutes les vidéos de la page).
+export default function SelectionAccordion({ videos, selected, setSelected, visibleVideos, onStatus }) {
   const [newPlaylistName, setNewPlaylistName] = useState('')
   const [creatingPlaylist, setCreatingPlaylist] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const { navigate } = useRouter()
 
   const createPlaylistFromSelection = async () => {
@@ -40,6 +43,11 @@ export default function SelectionAccordion({ selected, setSelected, visibleVideo
           <button className="btn-secondary" style={{ fontSize: 12, padding: '6px 8px', marginTop: 0 }}
             onClick={() => setSelected(new Set())}>Annuler</button>
         </div>
+
+        <button className="btn" style={{ fontSize: 12, padding: '7px 8px' }} disabled={selected.size === 0}
+          title={selected.size === 0 ? 'Sélectionne d’abord des vidéos' : 'Expédier ou copier dans le cloud, ou déplacer sur l’autre disque'}
+          onClick={() => setExporting(true)}>☁️ Exporter{selected.size > 0 ? ` (${selected.size})` : ''}</button>
+        {exporting && createPortal(<ExportSelectionDialog videos={videos.filter((v) => selected.has(v.id))} onClose={() => setExporting(false)} onDone={() => { setExporting(false); setSelected(new Set()) }} />, document.body)}
 
         {selected.size > 0 && (
           <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px solid rgb(var(--c-muted) / 0.2)' }}>

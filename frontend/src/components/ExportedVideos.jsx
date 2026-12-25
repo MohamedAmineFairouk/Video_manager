@@ -41,7 +41,8 @@ export default function ExportedVideos({ cloudVideos, exported, returnDir, busy,
   const [toRemove, setToRemove] = useState(null) // ids à confirmer
 
   const list = useMemo(() => mergeLists(cloudVideos, exported), [cloudVideos, exported])
-  useEffect(() => { setSelected(new Set()) }, [list])
+  // La liste se recharge après chaque envoi : on garde la sélection des vidéos encore là.
+  useEffect(() => { setSelected((s) => new Set(list.filter((v) => s.has(v.id)).map((v) => v.id))) }, [list])
 
   const shown = list.filter(FILTERS.find((f) => f.key === filter).test)
   const picked = shown.filter((v) => selected.has(v.id))
@@ -89,7 +90,7 @@ export default function ExportedVideos({ cloudVideos, exported, returnDir, busy,
                   <b className="st-size">{formatBytes(v.size)}</b>
                   <span className="cl-row-actions">
                     {v.local
-                      ? <button type="button" className="st-row-btn" disabled={busy || !cloudReady} title="Expédier : supprimer du PC, garder dans le cloud" onClick={(e) => act(e, () => onShip([v.id]))}>🚀</button>
+                      ? <button type="button" className="st-row-btn" disabled={!cloudReady} title="Expédier : supprimer du PC, garder dans le cloud" onClick={(e) => act(e, () => onShip([v.id]))}>🚀</button>
                       : <button type="button" className="st-row-btn" disabled={recoverOff(v)} title={v.cloud ? 'Récupérer sur le PC (la copie du cloud est gardée)' : 'Remettre sur le PC'} onClick={(e) => act(e, () => onRecover([v.id]))}>📥</button>}
                     <button type="button" className="st-row-btn" disabled={busy || !cloudReady || !canRemove(v)} title={!v.cloud ? 'Pas dans le cloud' : canRemove(v) ? 'Supprimer du cloud' : 'Elle n’existe que dans le cloud : récupère-la d’abord'} onClick={(e) => act(e, () => setToRemove([v.id]))}>🗑️</button>
                   </span>

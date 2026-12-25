@@ -98,7 +98,7 @@ export default function LibraryPage() {
 
         {status && <div className="status">{status}</div>}
 
-        <SelectionAccordion selected={selected} setSelected={setSelected} visibleVideos={pageItems} onStatus={setStatus} />
+        <SelectionAccordion videos={videos} selected={selected} setSelected={setSelected} visibleVideos={pageItems} onStatus={setStatus} />
       </Sidebar>
 
       <main className="content">

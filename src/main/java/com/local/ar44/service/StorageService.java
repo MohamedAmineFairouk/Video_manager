@@ -16,8 +16,9 @@ import java.nio.file.*;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.security.MessageDigest;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 /**
@@ -37,7 +38,7 @@ public class StorageService {
     private final CloudKeyService cloudKeys;
     private final Path videosDir;
     private final Path thumbnailsDir;
-    private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
+    private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "storage-job");
         t.setDaemon(true);
         return t;
@@ -134,7 +135,7 @@ public class StorageService {
         return sizes;
     }
 
-    private long sizeOf(Video v) {
+    long sizeOf(Video v) {
         if (Boolean.TRUE.equals(v.getExported())) return v.getExportedSize() == null ? -1 : v.getExportedSize();
         if (v.getFileName() == null) return -1;
         try {
@@ -326,7 +327,7 @@ public class StorageService {
         return list;
     }
 
-    private boolean hasLocalFile(Video v) {
+    boolean hasLocalFile(Video v) {
         return v.getFileName() != null && Files.isRegularFile(videosDir.resolve(v.getFileName()));
     }
 
@@ -379,7 +380,7 @@ public class StorageService {
         }
         StorageJob j = new StorageJob("export", videos.size(), needed);
         job = j;
-        executor.submit(() -> runExport(j, videos, export));
+        submit(j, () -> runExport(j, videos, export));
         return j;
     }
 
@@ -427,39 +428,7 @@ public class StorageService {
         }
         StorageJob j = new StorageJob("reintegrate", found.size(), bytes);
         job = j;
-        executor.submit(() -> runReintegrate(j, found));
-        return j;
-    }
-
-    /**
-     * Copie des vidéos, chiffrées, dans Google Drive. keepLocal = false les « expédie » : le fichier local
-     * est supprimé une fois la copie vérifiée, la fiche reste.
-     */
-    public synchronized StorageJob startCloudUpload(List<Long> ids, boolean keepLocal) {
-        ensureIdle();
-        if (!drive.isConnected()) throw new IllegalArgumentException("Connecte d'abord Google Drive.");
-        if (cloudKeys.isMissing()) throw new IllegalArgumentException("La clé de chiffrement est absente : remets-la dans " + drive.dir());
-        if (!cloudKeys.isSaved()) throw new IllegalArgumentException("Sauvegarde d'abord la clé de chiffrement.");
-        List<Video> videos = videoRepository.findAllById(ids).stream()
-                .filter(v -> !Boolean.TRUE.equals(v.getExported()) && v.getFileName() != null)
-                .toList();
-        if (videos.isEmpty()) throw new IllegalArgumentException("Aucune vidéo à envoyer.");
-        long bytes = 0, needed = 0;
-        for (Video v : videos) {
-            long size = Math.max(0, sizeOf(v));
-            bytes += size;
-            if (!v.isInCloud()) needed += CloudCrypto.encryptedSize(size);
-        }
-        try {
-            long free = drive.account().free();
-            if (needed > free) throw new IllegalArgumentException("Pas assez de place dans Google Drive : il faut "
-                    + human(needed) + ", il reste " + human(free) + ".");
-        } catch (IOException e) {
-            throw new IllegalArgumentException(e.getMessage());
-        }
-        StorageJob j = new StorageJob(keepLocal ? "backup" : "cloud", videos.size(), bytes);
-        job = j;
-        executor.submit(() -> runCloudUpload(j, videos, keepLocal));
+        submit(j, () -> runReintegrate(j, found));
         return j;
     }
 
@@ -471,8 +440,20 @@ public class StorageService {
         if (videos.isEmpty()) throw new IllegalArgumentException("Aucune de ces vidéos n'est dans le cloud.");
         StorageJob j = new StorageJob("cloud-remove", videos.size(), 0);
         job = j;
-        executor.submit(() -> runCloudRemove(j, videos));
+        submit(j, () -> runCloudRemove(j, videos));
         return j;
+    }
+
+    /** L'opération peut attendre la fin de l'envoi en cours (même fil que CloudQueueService). */
+    private void submit(StorageJob j, Runnable task) {
+        executor.submit(() -> {
+            j.started = true;
+            task.run();
+        });
+    }
+
+    void runLater(Runnable task, long seconds) {
+        executor.schedule(task, seconds, TimeUnit.SECONDS);
     }
 
     private void ensureIdle() {
@@ -509,28 +490,8 @@ public class StorageService {
         j.finish();
     }
 
-    private void runCloudUpload(StorageJob j, List<Video> videos, boolean keepLocal) {
-        for (Video v : videos) {
-            j.current = v.getTitle();
-            long base = j.bytesDone;
-            long size = Math.max(0, sizeOf(v));
-            try {
-                copyToCloud(v, j, base);
-                if (!keepLocal) removeLocal(v);
-                j.ok++;
-                log.warn("[CLOUD] Vidéo {} {} Google Drive", v.getId(), keepLocal ? "copiée dans" : "expédiée dans");
-            } catch (Exception e) {
-                j.errors.add(v.getTitle() + " : " + e.getMessage());
-                log.warn("[CLOUD] Envoi impossible pour {} (fichier local conservé) : {}", v.getId(), e.getMessage());
-            }
-            j.bytesDone = base + size;
-            j.done++;
-        }
-        j.finish();
-    }
-
     /** Copie vérifiée (taille et MD5 calculés par Google) ; rien à renvoyer si le cloud a déjà ce contenu. */
-    private void copyToCloud(Video v, StorageJob j, long base) throws Exception {
+    void copyToCloud(Video v, StorageJob j, long base, Runnable checkCancelled) throws Exception {
         Path source = videosDir.resolve(v.getFileName());
         if (!Files.isRegularFile(source)) throw new IOException("fichier absent du dossier des vidéos");
         long size = Files.size(source);
@@ -541,7 +502,10 @@ public class StorageService {
         GoogleDriveService.Uploaded up;
         String sha256, md5;
         try (CloudCrypto.EncryptingStream in = new CloudCrypto.EncryptingStream(Files.newInputStream(source), size, cloudKeys.key())) {
-            up = drive.upload(in, total, v.getId(), sent -> j.bytesDone = base + Math.min(size, sent));
+            up = drive.upload(in, total, v.getId(), sent -> {
+                j.bytesDone = base + Math.min(size, sent);
+                if (sent < total) checkCancelled.run();
+            });
             sha256 = HexFormat.of().formatHex(in.sha256());
             md5 = HexFormat.of().formatHex(in.md5());
         }
@@ -567,7 +531,7 @@ public class StorageService {
     }
 
     /** Fin d'une expédition. Si le fichier ne peut pas être supprimé, la vidéo reste sur le PC et dans le cloud. */
-    private void removeLocal(Video v) throws IOException {
+    void removeLocal(Video v) throws IOException {
         Video fresh = videoRepository.findById(v.getId()).orElseThrow(() -> new IOException("vidéo supprimée pendant l'envoi"));
         if (!fresh.isInCloud()) throw new IOException("fichier remplacé pendant l'envoi");
         fresh.setExported(true);
@@ -584,9 +548,12 @@ public class StorageService {
     }
 
     private void runCloudRemove(StorageJob j, List<Video> videos) {
-        for (Video v : videos) {
+        for (Video asked : videos) {
+            // Relue : un envoi a pu passer entre la demande et maintenant.
+            Video v = videoRepository.findById(asked.getId()).orElse(asked);
             j.current = v.getTitle();
             try {
+                if (v.getCloudFileId() == null) throw new IOException("elle n'est plus dans le cloud");
                 checkOtherCopy(v);
                 drive.delete(v.getCloudFileId());
                 Video fresh = videoRepository.findById(v.getId()).orElse(null);
@@ -767,7 +734,7 @@ public class StorageService {
         }
     }
 
-    private static String human(long bytes) {
+    static String human(long bytes) {
         double gb = bytes / (1024.0 * 1024 * 1024);
         return gb >= 1 ? String.format(Locale.FRANCE, "%.1f Go", gb) : String.format(Locale.FRANCE, "%.0f Mo", bytes / (1024.0 * 1024));
     }
@@ -782,6 +749,7 @@ public class StorageService {
         volatile int ok;
         volatile long bytesDone;
         volatile String current;
+        volatile boolean started;
         volatile boolean finished;
         final List<String> errors = Collections.synchronizedList(new ArrayList<>());
         final long startedAt = System.currentTimeMillis();
@@ -806,6 +774,7 @@ public class StorageService {
             m.put("bytesTotal", bytesTotal);
             m.put("bytesDone", bytesDone);
             m.put("current", current);
+            m.put("started", started);
             m.put("finished", finished);
             m.put("errors", new ArrayList<>(errors));
             m.put("startedAt", startedAt);

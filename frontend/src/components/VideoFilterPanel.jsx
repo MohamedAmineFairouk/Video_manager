@@ -21,6 +21,13 @@ const ARCHIVED_TITLES = {
   only: 'Seulement les vidéos archivées (cliquer pour les masquer à nouveau)',
 }
 
+const EXPORTED_LABELS = { show: 'Incluses', only: 'Seules', hide: 'Masquées' }
+const EXPORTED_TITLES = {
+  show: 'Vidéos exportées incluses (cliquer pour n’afficher que celles qui ne sont plus sur le PC)',
+  only: 'Seulement les vidéos exportées, celles qui ne sont plus sur le PC (cliquer pour les masquer)',
+  hide: 'Vidéos exportées masquées (cliquer pour tout afficher)',
+}
+
 function countByStars(videos) {
   const counts = [0, 0, 0, 0, 0]
   videos.forEach((v) => { counts[levelToFilledStars(v.sourceIndex) - 1]++ })
@@ -57,7 +64,7 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
     videos, filtered, activeCount, canReset,
     sort, setSort, creatorFilter, setCreatorFilter, creatorMatch, setCreatorMatch, creatorCounts, creatorExtraOptions,
     tagFilter, toggleTagFilter, levelFilter, setLevelFilter, favoriteOnly, setFavoriteOnly,
-    archivedFilter, cycleArchivedFilter, resetFilters,
+    archivedFilter, cycleArchivedFilter, exportedFilter, cycleExportedFilter, resetFilters,
   } = filters
   const [resetTurns, setResetTurns] = useState(0)
 
@@ -192,6 +199,16 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
             <span key={archivedFilter} className="fp-toggle-state">{ARCHIVED_LABELS[archivedFilter]}</span>
           </button>
         )}
+        <button
+          type="button"
+          className={`fp-toggle ${exportedFilter !== 'show' ? 'active' : ''}`}
+          title={EXPORTED_TITLES[exportedFilter]}
+          onClick={cycleExportedFilter}
+        >
+          <span className="fp-toggle-icon">☁️</span>
+          <span className="fp-toggle-label">Exportées</span>
+          <span key={exportedFilter} className="fp-toggle-state">{EXPORTED_LABELS[exportedFilter]}</span>
+        </button>
       </div>
     </div>
   )

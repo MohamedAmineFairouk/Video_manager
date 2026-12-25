@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, thumbnailUrl } from '../api/client'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
-import { startStorageJob, useStorageJob } from '../storageJob'
+import { sendToCloudQueue, startStorageJob, useStorageJob } from '../storageJob'
 import { requestClipNotificationPermission } from './ClipJobsTray'
 import CloudCard from './CloudCard'
+import CloudQueue from './CloudQueue'
 import ExportedVideos from './ExportedVideos'
 
 export function formatBytes(bytes) {
@@ -119,8 +120,6 @@ function NumberChip({ value, custom, suffix, max, onChange }) {
 
 const JOB_TITLES = {
   export: '📤 Export en cours',
-  backup: '☁ Copie dans le cloud',
-  cloud: '🚀 Expédition dans le cloud',
   'cloud-remove': '🗑 Suppression du cloud',
 }
 
@@ -165,6 +164,7 @@ function JobBanner({ job }) {
         <span className="st-muted">{job.done}/{job.total}{job.bytesTotal > 0 && ` · ${formatBytes(job.bytesDone)} / ${formatBytes(job.bytesTotal)}`}</span>
       </div>
       <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>
+      {!job.started && <span className="st-muted">Démarre dès la fin de l’envoi en cours</span>}
       {job.current && <span className="st-muted st-ellipsis">{job.current}</span>}
     </div>
   )
@@ -181,7 +181,7 @@ export default function StorageSection() {
   const [exported, setExported] = useState([])
   const [criteria, setCriteria] = useState(loadCriteria)
   const [selected, setSelected] = useState(() => new Set())
-  const { job, finishedCount } = useStorageJob()
+  const { job, finishedCount, queue, sentCount } = useStorageJob()
   const [cloud, setCloud] = useState(null)
   const [cloudVideos, setCloudVideos] = useState([])
   const [showSettings, setShowSettings] = useState(false)
@@ -213,21 +213,24 @@ export default function StorageSection() {
   const loadCloud = useCallback(() => api.get('/cloud/status').then(setCloud).catch(() => {}), [])
 
   // Au chargement, puis à chaque tâche terminée.
+  useEffect(() => { setSelected(new Set()) }, [finishedCount])
+  // Un envoi terminé recharge les listes sans perdre la sélection en cours.
   useEffect(() => {
-    setSelected(new Set())
     load()
     loadCloud()
-  }, [load, loadCloud, finishedCount])
+  }, [load, loadCloud, finishedCount, sentCount])
   useEffect(() => { localStorage.setItem(SETTINGS_KEY, JSON.stringify(criteria)) }, [criteria])
   useEffect(() => { setLimit(40) }, [criteria])
 
   const setC = (patch) => setCriteria((c) => ({ ...c, ...patch }))
 
   // ---------- Vidéos peu regardées : candidates à l'export ----------
+  const queuedKey = (queue?.items || []).map((v) => v.id).join()
+  const queued = useMemo(() => new Set(queuedKey.split(',').map(Number)), [queuedKey])
   const candidates = useMemo(() => {
     if (!videos) return []
     const list = videos.filter((v) => {
-      if (v.exported) return false
+      if (v.exported || queued.has(v.id)) return false
       if (sizes[v.id] == null) return false
       if (criteria.skipFavorites && v.favorite) return false
       if ((v.viewCount ?? 0) > criteria.maxViews) return false
@@ -245,7 +248,7 @@ export default function StorageSection() {
       old: (a, b) => (daysSince(b.lastWatchedAt) ?? 1e9) - (daysSince(a.lastWatchedAt) ?? 1e9) || (sizes[b.id] || 0) - (sizes[a.id] || 0),
     }[criteria.sort] || (() => 0)
     return list.sort(cmp)
-  }, [videos, sizes, criteria])
+  }, [videos, sizes, criteria, queued])
 
   const candidatesBytes = candidates.reduce((a, v) => a + (sizes[v.id] || 0), 0)
   const selectedBytes = [...selected].reduce((a, id) => a + (sizes[id] || 0), 0)
@@ -277,8 +280,18 @@ export default function StorageSection() {
   }
 
   const exportSelected = () => startJob('/storage/export', { ids: [...selected] })
-  const copyToCloud = () => startJob('/cloud/upload', { ids: [...selected], keepLocal: true })
-  const shipToCloud = (ids) => startJob('/cloud/upload', { ids, keepLocal: false })
+  const sendToCloud = async (ids, keepLocal) => {
+    try {
+      requestClipNotificationPermission()
+      await sendToCloudQueue(ids, keepLocal)
+      setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
+      toast.info(`${ids.length} vidéo${ids.length > 1 ? 's ajoutées' : ' ajoutée'} à la file d’envoi`, { icon: keepLocal ? '☁️' : '🚀' })
+    } catch (e) {
+      toast.error(e.message || 'Envoi impossible')
+    }
+  }
+  const copyToCloud = () => sendToCloud([...selected], true)
+  const shipToCloud = (ids) => sendToCloud(ids, false)
   const removeFromCloud = (ids) => startJob('/cloud/remove', { ids })
   const reintegrateFromReturn = () => startJob('/storage/reintegrate', { ids: [] })
   const reintegrate = (ids) => startJob('/storage/reintegrate', { ids })
@@ -293,7 +306,7 @@ export default function StorageSection() {
   const maxCreator = Math.max(1, ...overview.topCreators.map((c) => c.bytes))
   const busy = !!job
   const cloudReady = !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error
-  const cloudFree = cloudReady && cloud.limit > 0 ? cloud.limit - cloud.used : null
+  const cloudFree = cloudReady && cloud.limit > 0 ? cloud.limit - cloud.used - (queue?.pendingBytes || 0) : null // file d'attente comprise
   const inCloud = new Set((videos || []).filter((v) => v.cloud).map((v) => v.id))
   const toUpload = [...selected].filter((id) => !inCloud.has(id)).reduce((a, id) => a + (sizes[id] || 0), 0)
   const cloudFull = cloudFree != null && toUpload > cloudFree
@@ -302,6 +315,7 @@ export default function StorageSection() {
   return (
     <div className="st-root">
       <JobBanner job={job} />
+      <CloudQueue />
 
       {/* ---------- Disques ---------- */}
       <div className="st-disks">
@@ -327,7 +341,7 @@ export default function StorageSection() {
           <DiskGauge
             title="Google Drive"
             icon="☁"
-            disk={{ root: cloud.email, total: cloud.limit, free: Math.max(0, cloudFree) }}
+            disk={{ root: cloud.email, total: cloud.limit, free: Math.max(0, cloud.limit - cloud.used) }}
             segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: cloudBytes, cls: 'exp' }]}
             note={toUpload > 0 ? <p className={`st-gain ${cloudFull ? 'danger' : ''}`}>{cloudFull ? `⚠ Pas assez de place pour la sélection (${formatBytes(toUpload)})` : `La sélection y prendra ${formatBytes(toUpload)}`}</p> : null}
           />
@@ -476,15 +490,15 @@ export default function StorageSection() {
           <button
             type="button"
             className="btn st-btn"
-            disabled={busy || !selected.size || !cloudReady || cloudFull}
-            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive' : 'Copier dans le cloud et garder sur le PC'}
+            disabled={!selected.size || !cloudReady || cloudFull}
+            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive (file d’attente comprise)' : 'Copier dans le cloud et garder sur le PC'}
             onClick={copyToCloud}
           >☁ Copier</button>
           <button
             type="button"
             className="btn st-btn"
-            disabled={busy || !selected.size || !cloudReady || cloudFull}
-            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
+            disabled={!selected.size || !cloudReady || cloudFull}
+            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive (file d’attente comprise)' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
             onClick={() => shipToCloud([...selected])}
           >🚀 Expédier</button>
           <button

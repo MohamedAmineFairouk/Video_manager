@@ -23,12 +23,15 @@ public class CloudController {
     private final CloudKeyService keys;
     private final StorageService storage;
     private final AppConfigService config;
+    private final CloudQueueService queue;
 
-    public CloudController(GoogleDriveService drive, CloudKeyService keys, StorageService storage, AppConfigService config) {
+    public CloudController(GoogleDriveService drive, CloudKeyService keys, StorageService storage, AppConfigService config,
+                           CloudQueueService queue) {
         this.drive = drive;
         this.keys = keys;
         this.storage = storage;
         this.config = config;
+        this.queue = queue;
     }
 
     @GetMapping("/status")
@@ -71,6 +74,7 @@ public class CloudController {
         try {
             if (error != null || code == null) throw new IOException("autorisation refusée");
             drive.finishAuth(state, code);
+            queue.resume();
             message = "Google Drive est connecté. Tu peux fermer cet onglet et revenir à l'application.";
             ok = true;
         } catch (IOException e) {
@@ -106,6 +110,7 @@ public class CloudController {
     public ResponseEntity<?> keySaved() {
         try {
             keys.confirmSaved();
+            queue.resume();
             return ResponseEntity.ok(status());
         } catch (IOException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
@@ -122,14 +127,30 @@ public class CloudController {
         return storage.cloudList();
     }
 
+    /** Ajoute à la file d'attente des envois. */
     @PostMapping("/upload")
     public ResponseEntity<?> upload(@RequestBody UploadRequest body) {
         try {
-            return ResponseEntity.ok(storage.startCloudUpload(body.ids() == null ? List.of() : body.ids(),
-                    !Boolean.FALSE.equals(body.keepLocal())).toMap());
-        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.ok(queue.add(body.ids() == null ? List.of() : body.ids(), !Boolean.FALSE.equals(body.keepLocal())));
+        } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
+    }
+
+    @GetMapping("/queue")
+    public Map<String, Object> queue() {
+        return queue.status();
+    }
+
+    /** Reprend la file, avec les vidéos en échec (toutes, ou seulement ids). */
+    @PostMapping("/queue/retry")
+    public Map<String, Object> retryQueue(@RequestBody IdsRequest body) {
+        return queue.retry(body.ids() == null ? List.of() : body.ids());
+    }
+
+    @PostMapping("/queue/remove")
+    public Map<String, Object> removeFromQueue(@RequestBody IdsRequest body) {
+        return queue.remove(body.ids() == null ? List.of() : body.ids());
     }
 
     /** Retire des vidéos du cloud ; refusé pour celles qui n'existent plus que là. */

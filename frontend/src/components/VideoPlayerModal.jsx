@@ -13,8 +13,8 @@ import MontageEditor from './montage/MontageEditor'
 import AudioLevelerControl from './AudioLevelerControl'
 import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
-import { formatBytes } from './StorageSection'
-import { startStorageJob } from '../storageJob'
+import { sendToCloudQueue } from '../storageJob'
+import ExportDialog from './ExportDialog'
 
 const VOLUME_STORAGE_KEY = 'ar44.player.volume'
 
@@ -366,40 +366,24 @@ export default function VideoPlayerModal() {
   }
 
   // ---------- Export : cloud ou autre disque ----------
-  const [exportDialog, setExportDialog] = useState(null) // { loading, size, exportDir, free, cloudReady, error, busy }
-  const openExport = async () => {
-    setExportDialog({ loading: true })
-    try {
-      const [settings, sizes, overview, cloud] = await Promise.all([
-        api.get('/storage/settings'),
-        api.get('/storage/sizes'),
-        api.get('/storage/overview').catch(() => null),
-        api.get('/cloud/status').catch(() => null),
-      ])
-      setExportDialog({ size: sizes?.[video.id] ?? null, exportDir: settings?.exportDir || '', free: overview?.exportDisk?.free ?? null, cloudReady: !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error })
-    } catch (e) {
-      setExportDialog({ error: e.message || 'Impossible de lire les réglages' })
-    }
-  }
+  const [exportOpen, setExportOpen] = useState(false)
   // Vers le cloud : en tâche de fond, la notification arrive à la fin. Expédier ferme le lecteur,
   // sinon Windows garde le fichier verrouillé et il ne peut pas être supprimé.
   const sendToCloud = async (keepLocal) => {
-    setExportDialog((d) => ({ ...d, busy: true, error: '' }))
     const el = videoRef.current
     const cut = !keepLocal && el
     if (cut) { el.pause(); el.removeAttribute('src'); el.load() }
     try {
-      await startStorageJob('/cloud/upload', { ids: [video.id], keepLocal })
-      setExportDialog(null)
-      toast.info(keepLocal ? 'Copie dans le cloud en cours' : 'Expédition dans le cloud en cours', { icon: keepLocal ? '☁️' : '🚀', detail: video.title || undefined })
+      await sendToCloudQueue([video.id], keepLocal)
+      setExportOpen(false)
+      toast.info('Ajoutée à la file d’envoi', { icon: keepLocal ? '☁️' : '🚀', detail: video.title || undefined })
       if (!keepLocal) handleClose()
     } catch (e) {
-      setExportDialog((d) => ({ ...d, busy: false, error: e.message || 'Envoi impossible' }))
       if (cut) { el.src = video.url; el.load() }
+      throw e
     }
   }
-  const confirmExport = async () => {
-    setExportDialog((d) => ({ ...d, busy: true, error: '' }))
+  const moveToDisk = async () => {
     // Coupe le flux : Windows garde sinon le fichier verrouillé et il ne peut pas être déplacé.
     const el = videoRef.current
     if (el) { el.pause(); el.removeAttribute('src'); el.load() }
@@ -414,12 +398,12 @@ export default function VideoPlayerModal() {
       if (job?.errors?.length) throw new Error(job.errors[0])
       applyVideoUpdate({ ...video, exported: true })
       setReintegration(null)
-      setExportDialog(null)
+      setExportOpen(false)
       toast.success('Vidéo exportée', { icon: '📤', detail: video.title || undefined })
       window.dispatchEvent(new Event('ar44:videos-changed'))
     } catch (e) {
-      setExportDialog((d) => ({ ...d, busy: false, error: e.message || 'Export impossible' }))
       if (el && !video.exported) { el.src = video.url; el.load() }
+      throw e
     }
   }
 
@@ -750,7 +734,7 @@ export default function VideoPlayerModal() {
                     {showPlaylistPopover && (
                       <AddToPlaylistPopover videoId={video.id} anchorRef={playlistBtnRef} onClose={() => setShowPlaylistPopover(false)} />
                     )}
-                    {!isExported && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Exporter : cloud ou autre disque" onClick={openExport}>📤</button>}
+                    {!isExported && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Exporter : cloud ou autre disque" onClick={() => setExportOpen(true)}>📤</button>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Montage : couper, assembler avec d'autres vidéos, fondus, remplacer le fichier" onClick={openEditor}>🎬</button>
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Supprimer" onClick={() => { setDeleteError(''); setConfirmDeleteOpen(true) }}>🗑️</button>
                     {isFullscreenActive && (
@@ -975,35 +959,7 @@ export default function VideoPlayerModal() {
         />
       )}
 
-      {exportDialog && (
-        <div className="modal-overlay" style={{ zIndex: 10500 }} onClick={(e) => { if (e.target === e.currentTarget && !exportDialog.busy) setExportDialog(null) }}>
-          <div className="confirm-box export-confirm">
-            <div className="export-confirm-icon">📤</div>
-            <h3>Exporter la vidéo</h3>
-            {exportDialog.loading ? <p className="export-confirm-text">Chargement…</p> : (
-              <>
-                <p className="export-confirm-text">« {video.title || 'cette vidéo'} »{exportDialog.size != null && <> · <b>{formatBytes(exportDialog.size)}</b></>}. Sa fiche reste toujours dans l’application.</p>
-                <div className="export-choices">
-                  <button type="button" className="export-choice" disabled={exportDialog.busy || !exportDialog.cloudReady} onClick={() => sendToCloud(false)}>
-                    <span>🚀</span><span>Expédier dans le cloud<small>{exportDialog.cloudReady ? 'Envoyée, vérifiée, puis supprimée du PC' : 'Connecte d’abord Google Drive dans la page Stockage'}</small></span>
-                  </button>
-                  <button type="button" className="export-choice" disabled={exportDialog.busy || !exportDialog.cloudReady || video.cloud} onClick={() => sendToCloud(true)}>
-                    <span>☁️</span><span>Copier dans le cloud<small>{video.cloud ? 'Déjà copiée' : 'Gardée aussi sur le PC'}</small></span>
-                  </button>
-                  <button type="button" className="export-choice" disabled={exportDialog.busy || !exportDialog.exportDir || exportDialog.free == null || (exportDialog.size != null && exportDialog.size > exportDialog.free)} onClick={confirmExport}>
-                    <span>💽</span><span>Déplacer sur l’autre disque<small>{!exportDialog.exportDir ? 'Dossier à régler dans Stockage › 📁 Dossiers' : exportDialog.free == null ? 'Disque non branché' : exportDialog.size > exportDialog.free ? `Pas assez de place (${formatBytes(exportDialog.free)} libres)` : exportDialog.exportDir}</small></span>
-                  </button>
-                </div>
-              </>
-            )}
-            {exportDialog.error && <p className="export-confirm-error">{exportDialog.error}</p>}
-            {exportDialog.busy && <div className="export-confirm-progress"><span /></div>}
-            <div className="confirm-actions">
-              <button className="btn-secondary" style={{ width: 'auto' }} onClick={() => setExportDialog(null)} disabled={exportDialog.busy}>Annuler</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {exportOpen && <ExportDialog videos={[video]} onSend={(_, keepLocal) => sendToCloud(keepLocal)} onMove={moveToDisk} onClose={() => setExportOpen(false)} />}
 
       <ConfirmModal
         open={confirmDeleteOpen}

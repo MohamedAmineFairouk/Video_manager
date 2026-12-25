@@ -57,7 +57,7 @@ export default function PlaylistDetailPage({ playlistId }) {
 
   useEffect(() => { load(); setSelected(new Set()) }, [playlistId])
 
-  // Vidéos revenues du cloud : seul leur état change, l'ordre affiché n'est pas touché.
+  // Vidéos parties dans le cloud ou revenues : seul leur état change, l'ordre affiché n'est pas touché.
   const recoveredTick = useRecoveredTick()
   useEffect(() => {
     api.get(`/playlists/${playlistId}`).then((data) => {
@@ -157,7 +157,7 @@ export default function PlaylistDetailPage({ playlistId }) {
 
         {status && <div className="status">{status}</div>}
 
-        {playlist && <SelectionAccordion selected={selected} setSelected={setSelected} visibleVideos={filtered} onStatus={setStatus} />}
+        {playlist && <SelectionAccordion videos={playlistVideos} selected={selected} setSelected={setSelected} visibleVideos={filtered} onStatus={setStatus} />}
       </Sidebar>
       <main className="content">
         <PageHeader>
