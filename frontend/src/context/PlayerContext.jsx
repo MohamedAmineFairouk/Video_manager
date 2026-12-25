@@ -100,7 +100,8 @@ export function PlayerProvider({ children }) {
       // Une vidéo automatique encore à venir est "promue" : retirée de sa place
       // puis réinsérée dans la file utilisateur.
       const base = prev.filter((v, i) => !(i > index && autoIds.has(v.id) && addedIds.has(v.id)))
-      const ids = new Set(base.map((v) => v.id))
+      // Seules la vidéo en cours et celles à venir comptent : une vidéo déjà lue peut être remise en file.
+      const ids = new Set(base.slice(Math.max(0, index)).map((v) => v.id))
       const added = videos.filter((v) => !ids.has(v.id) && ids.add(v.id))
       if (!added.length) return prev
       // Insertion après la file utilisateur, avant les vidéos ajoutées automatiquement.
@@ -112,8 +113,10 @@ export function PlayerProvider({ children }) {
   }, [isOpen, openMiniPlayer, index, autoIds, markAsUser])
 
   const playNext = useCallback((videoOrList) => {
-    const videos = Array.isArray(videoOrList) ? videoOrList : [videoOrList]
-    if (!isOpen) { openMiniPlayer(videos); return }
+    const list = Array.isArray(videoOrList) ? videoOrList : [videoOrList]
+    if (!isOpen) { openMiniPlayer(list); return }
+    // La vidéo en cours n'est pas remise juste après elle-même.
+    const videos = list.filter((v) => v.id !== queue[index]?.id)
     const ids = new Set(videos.map((v) => v.id))
     setQueue((prev) => {
       // Only dedupe an occurrence ahead of the current index - removing one
@@ -123,7 +126,7 @@ export function PlayerProvider({ children }) {
       return [...withoutDuplicateAhead.slice(0, insertAt), ...videos, ...withoutDuplicateAhead.slice(insertAt)]
     })
     markAsUser(videos)
-  }, [index, isOpen, openMiniPlayer, markAsUser])
+  }, [queue, index, isOpen, openMiniPlayer, markAsUser])
 
   // Retire l'élément à la position `at` de la file (jamais la vidéo en cours).
   const removeFromQueue = useCallback((at) => {

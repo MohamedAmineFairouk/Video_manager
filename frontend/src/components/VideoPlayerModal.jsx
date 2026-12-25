@@ -7,6 +7,7 @@ import {
 } from '../utils'
 import AddToPlaylistPopover from './AddToPlaylistPopover'
 import ConfirmModal from './ConfirmModal'
+import QueueSearch from './QueueSearch'
 import EntityPicker from './EntityPicker'
 import MontageEditor from './montage/MontageEditor'
 import AudioLevelerControl from './AudioLevelerControl'
@@ -132,6 +133,7 @@ export default function VideoPlayerModal() {
   const [isFullscreenActive, setIsFullscreenActive] = useState(false)
   const [controlsVisible, setControlsVisible] = useState(true)
   const [fsUpNextOpen, setFsUpNextOpen] = useState(false)
+  const [fsSearchOpen, setFsSearchOpen] = useState(false)
   const [editor, setEditor] = useState(null) // { startTime } quand l'éditeur ✂ est ouvert
   const hideControlsTimeoutRef = useRef(null)
   const [savingQueue, setSavingQueue] = useState(false)
@@ -315,6 +317,16 @@ export default function VideoPlayerModal() {
     hideControlsTimeoutRef.current = setTimeout(() => setControlsVisible(false), 3000)
   }, [])
 
+  // Chrome renvoie un mousemove sans vrai déplacement quand l'affichage change sous le curseur :
+  // on l'ignore, sinon la barre et le curseur réapparaissent tout seuls.
+  const lastMouseRef = useRef({ x: null, y: null })
+  const onFullscreenMouseMove = (e) => {
+    const last = lastMouseRef.current
+    if (e.screenX === last.x && e.screenY === last.y) return
+    lastMouseRef.current = { x: e.screenX, y: e.screenY }
+    resetControlsTimer()
+  }
+
   useEffect(() => {
     function onFullscreenChange() {
       const active = document.fullscreenElement === fullscreenWrapRef.current
@@ -324,6 +336,7 @@ export default function VideoPlayerModal() {
         clearTimeout(hideControlsTimeoutRef.current)
         setControlsVisible(true)
         setFsUpNextOpen(false)
+        setFsSearchOpen(false)
       }
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
@@ -547,7 +560,8 @@ export default function VideoPlayerModal() {
           const stop = (fn) => (e) => { e.stopPropagation(); fn() }
           return (
             <div
-              key={v.id}
+              // Une vidéo déjà lue peut être remise en file : l'id seul n'est pas toujours unique.
+              key={queue.findIndex((o) => o.id === v.id) === targetIndex ? v.id : `${v.id}-${targetIndex}`}
               role="button"
               tabIndex={0}
               className={`up-next-item ${isCurrent ? 'current' : ''} ${dragFrom === targetIndex ? 'dragging' : ''} ${dragOver === targetIndex && dragFrom !== targetIndex ? 'drag-over' : ''}`}
@@ -607,9 +621,9 @@ export default function VideoPlayerModal() {
           <div className="player-layout">
             <div className="player-main-column">
               <div
-                className="player-fullscreen-wrap"
+                className={`player-fullscreen-wrap ${isFullscreenActive && !controlsVisible ? 'cursor-hidden' : ''}`}
                 ref={fullscreenWrapRef}
-                onMouseMove={isFullscreenActive ? resetControlsTimer : undefined}
+                onMouseMove={isFullscreenActive ? onFullscreenMouseMove : undefined}
               >
               <div className="player-video-wrap">
                 {isExported && (
@@ -691,18 +705,18 @@ export default function VideoPlayerModal() {
                     <button className="yt-btn yt-btn-icon" title="Vidéo suivante" disabled={index >= queue.length - 1} onClick={() => handleGoTo(index + 1)}>⏭</button>
                     <button className="yt-btn yt-btn-icon" title={volumePrefs.muted ? 'Activer le son' : 'Couper le son'} onClick={toggleMute}>{volumePrefs.muted ? '🔇' : '🔊'}</button>
                     <input className="yt-range" type="range" min="0" max="1" step="0.01" value={volumePrefs.muted ? 0 : volumePrefs.volume} onChange={(e) => setVolume(e.target.value)} />
-                    <AudioLevelerControl leveler={leveler} />
+                    {isFullscreenActive && <AudioLevelerControl leveler={leveler} />}
                     <button className="yt-btn yt-btn-icon" title="Ajouter une ancre à la position actuelle" onClick={addAnchorHere}>📍</button>
                   </div>
                   <div className="yt-actions-right">
-                    <select className="yt-select" title="Vitesse de lecture" value={playbackRate} onChange={(e) => changeSpeed(e.target.value)}>
+                    {isFullscreenActive && <select className="yt-select" title="Vitesse de lecture" value={playbackRate} onChange={(e) => changeSpeed(e.target.value)}>
                       <option value="0.5">0.5x</option>
                       <option value="0.75">0.75x</option>
                       <option value="1">1x</option>
                       <option value="1.25">1.25x</option>
                       <option value="1.5">1.5x</option>
                       <option value="2">2x</option>
-                    </select>
+                    </select>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Réduire" onClick={toggleMinimize}>🗕</button>
                     <button className={`yt-btn yt-btn-icon ${video.favorite ? 'active' : ''}`} title="Favori" onClick={toggleFavorite}>♥</button>
                     <button className={`yt-btn yt-btn-icon ${video.archived ? 'active' : ''}`} title={video.archived ? 'Désarchiver' : 'Archiver'} onClick={toggleArchived}>📦</button>
@@ -715,9 +729,16 @@ export default function VideoPlayerModal() {
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Supprimer" onClick={() => { setDeleteError(''); setConfirmDeleteOpen(true) }}>🗑️</button>
                     {isFullscreenActive && (
                       <button
+                        className={`yt-btn yt-btn-icon ${fsSearchOpen ? 'active' : ''}`}
+                        title="Chercher une vidéo à ajouter à la lecture"
+                        onClick={() => { setFsSearchOpen((o) => !o); setFsUpNextOpen(false) }}
+                      >🔍</button>
+                    )}
+                    {isFullscreenActive && (
+                      <button
                         className={`yt-btn yt-btn-icon ${fsUpNextOpen ? 'active' : ''}`}
                         title={fsUpNextOpen ? 'Masquer la liste À suivre' : 'Afficher la liste À suivre'}
-                        onClick={() => setFsUpNextOpen((o) => !o)}
+                        onClick={() => { setFsUpNextOpen((o) => !o); setFsSearchOpen(false) }}
                       >☰</button>
                     )}
                     <button className="yt-btn yt-btn-icon" title="Plein écran" onClick={toggleFullScreen}>⛶</button>
@@ -751,6 +772,7 @@ export default function VideoPlayerModal() {
                   {upNextList}
                 </aside>
               )}
+              {isFullscreenActive && fsSearchOpen && <QueueSearch onClose={() => setFsSearchOpen(false)} />}
               </div>
 
               <section className="player-info-panel">

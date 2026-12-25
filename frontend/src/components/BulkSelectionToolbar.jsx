@@ -5,12 +5,12 @@ import { usePlayer } from '../context/PlayerContext'
 import { toast } from '../toast'
 
 // Barre d'actions affichée en bas quand des vidéos sont sélectionnées :
-// file d'attente, ajout à une playlist, archivage. `onArchived(ids, archived)` met à jour la liste de la page.
+// lire ensuite, file d'attente, ajout à une playlist, archivage. `onArchived(ids, archived)` met à jour la liste de la page.
 // `children` : actions propres à la page (ex. déplacer dans la playlist).
 export default function BulkSelectionToolbar({ videos, selected, setSelected, onArchived, onStatus, children }) {
   const [showBulkPlaylist, setShowBulkPlaylist] = useState(false)
   const bulkPlaylistBtnRef = useRef(null)
-  const { addToQueue } = usePlayer()
+  const { addToQueue, playNext } = usePlayer()
 
   if (selected.size === 0) return null
 
@@ -22,6 +22,12 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
   const addSelectionToQueue = () => {
     addToQueue(selectedVideos)
     toast.success(`${selected.size} vidéo${selected.size > 1 ? 's' : ''} ajoutée${selected.size > 1 ? 's' : ''} à la file d'attente`, { icon: '📥' })
+  }
+
+  const playSelectionNext = () => {
+    playNext(selectedVideos)
+    const plural = selectedVideos.length > 1 ? 's' : ''
+    toast.success(`${selectedVideos.length} vidéo${plural} lue${plural} juste après la vidéo en cours`, { icon: '⏭' })
   }
 
   const archiveSelection = async () => {
@@ -37,6 +43,7 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
     <div className="bulk-toolbar">
       <span className="bulk-toolbar-count">{selected.size} vidéo{selected.size > 1 ? 's' : ''} sélectionnée{selected.size > 1 ? 's' : ''}</span>
       {children}
+      <button type="button" className="bulk-toolbar-btn" title="Lire juste après la vidéo en cours" onClick={playSelectionNext}>⏭ Suivant</button>
       <button type="button" className="bulk-toolbar-btn" onClick={addSelectionToQueue}>📥 File d'attente</button>
       <button
         type="button"
