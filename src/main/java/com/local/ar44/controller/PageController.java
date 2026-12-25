@@ -14,7 +14,7 @@ public class PageController {
 
     @GetMapping({
             "/", "/login", "/favorites", "/recently",
-            "/playlists", "/playlists/{id}", "/settings", "/stats"
+            "/playlists", "/playlists/{id}", "/settings", "/stats", "/storage", "/organize"
     })
     public String spa() {
         return "forward:/index.html";
