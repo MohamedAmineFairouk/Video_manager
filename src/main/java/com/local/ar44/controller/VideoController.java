@@ -52,6 +52,7 @@ public class VideoController {
     private final VideoAnchorRepository videoAnchorRepository;
     private final PlaylistItemRepository playlistItemRepository;
     private final VideoWatchLogRepository videoWatchLogRepository;
+    private final com.local.ar44.service.GoogleDriveService googleDriveService;
 
     public VideoController(VideoRepository videoRepository,
                            AppConfigRepository appConfigRepository,
@@ -66,7 +67,8 @@ public class VideoController {
                            com.local.ar44.service.ObfuscationMigrationService obfuscationMigrationService,
                            VideoAnchorRepository videoAnchorRepository,
                            PlaylistItemRepository playlistItemRepository,
-                           VideoWatchLogRepository videoWatchLogRepository) {
+                           VideoWatchLogRepository videoWatchLogRepository,
+                           com.local.ar44.service.GoogleDriveService googleDriveService) {
         this.videoRepository = videoRepository;
         this.appConfigRepository = appConfigRepository;
         this.tagRepository = tagRepository;
@@ -81,6 +83,7 @@ public class VideoController {
         this.videoAnchorRepository = videoAnchorRepository;
         this.playlistItemRepository = playlistItemRepository;
         this.videoWatchLogRepository = videoWatchLogRepository;
+        this.googleDriveService = googleDriveService;
     }
 
     private Tag findOrCreateTag(String name) {
@@ -518,6 +521,7 @@ public class VideoController {
         playlistItemRepository.deleteByVideoId(id);
         videoWatchLogRepository.deleteByVideoId(id);
         videoRepository.deleteById(id);
+        if (video.getCloudFileId() != null) googleDriveService.trashInBackground(video.getCloudFileId());
 
         // Déplacement des fichiers (vidéo, thumbnail, storyboard) vers la corbeille plutôt que
         // suppression définitive. Erreurs de fichiers loggées mais non bloquantes : la vidéo est

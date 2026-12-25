@@ -14,7 +14,7 @@ export function requestClipNotificationPermission() {
   } catch { /* notifications indisponibles */ }
 }
 
-function notifySystem(title, body) {
+export function notifySystem(title, body) {
   try {
     if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return
     new Notification(title, { body, icon: '/2938237.png' })

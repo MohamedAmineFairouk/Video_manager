@@ -14,6 +14,7 @@ import AudioLevelerControl from './AudioLevelerControl'
 import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
 import { formatBytes } from './StorageSection'
+import { startStorageJob } from '../storageJob'
 
 const VOLUME_STORAGE_KEY = 'ar44.player.volume'
 
@@ -88,28 +89,35 @@ export default function VideoPlayerModal() {
 
   // Vidéo exportée sur un autre disque : pas de fichier à lire tant qu'elle n'est pas réintégrée.
   const [reintegration, setReintegration] = useState(null) // null | 'running' | 'done' | message d'erreur
-  useEffect(() => { setReintegration(null) }, [video?.id])
+  const [recoverPct, setRecoverPct] = useState(null)
+  const currentIdRef = useRef(null)
+  currentIdRef.current = video?.id ?? null
+  useEffect(() => { setReintegration(null); setRecoverPct(null) }, [video?.id])
   const isExported = !!video?.exported && reintegration !== 'done'
   const leveler = useAudioLeveler(videoRef, video ? `${video.id}-${isExported ? 'x' : 'ok'}` : null)
   const reintegrateNow = async () => {
     if (!video) return
     setReintegration('running')
+    setRecoverPct(null)
+    // L'utilisateur peut passer à une autre vidéo pendant ce temps.
+    const stillHere = () => currentIdRef.current === video.id
     try {
       await api.post('/storage/reintegrate', { ids: [video.id] })
-      for (let i = 0; i < 2400; i++) {
+      while (true) {
         await new Promise((r) => setTimeout(r, 700))
         const job = await api.get('/storage/job').catch(() => null)
         if (!job || typeof job !== 'object' || job.finished) {
           if (job?.errors?.length) throw new Error(job.errors[0])
           break
         }
+        if (stillHere() && job.bytesTotal) setRecoverPct(Math.min(100, Math.round((job.bytesDone / job.bytesTotal) * 100)))
       }
-      setReintegration('done')
-      applyVideoUpdate({ ...video, exported: false })
+      if (stillHere()) setReintegration('done')
+      applyVideoUpdate({ ...video, exported: false, cloud: false })
       toast.success('Vidéo réintégrée', { icon: '📥', detail: video.title || undefined })
       window.dispatchEvent(new Event('ar44:videos-changed'))
     } catch (e) {
-      setReintegration(e.message || 'Fichier introuvable : branche le disque ou dépose le fichier dans le dossier de retour.')
+      if (stillHere()) setReintegration(e.message || 'Fichier introuvable : branche le disque ou dépose le fichier dans le dossier de retour.')
     }
   }
 
@@ -357,19 +365,37 @@ export default function VideoPlayerModal() {
     else toast.success('Ajoutée aux favoris', { icon: '♥' })
   }
 
-  // ---------- Export vers l'autre disque ----------
-  const [exportDialog, setExportDialog] = useState(null) // { loading, size, exportDir, free, error, busy }
+  // ---------- Export : cloud ou autre disque ----------
+  const [exportDialog, setExportDialog] = useState(null) // { loading, size, exportDir, free, cloudReady, error, busy }
   const openExport = async () => {
     setExportDialog({ loading: true })
     try {
-      const [settings, sizes, overview] = await Promise.all([
+      const [settings, sizes, overview, cloud] = await Promise.all([
         api.get('/storage/settings'),
         api.get('/storage/sizes'),
         api.get('/storage/overview').catch(() => null),
+        api.get('/cloud/status').catch(() => null),
       ])
-      setExportDialog({ size: sizes?.[video.id] ?? null, exportDir: settings?.exportDir || '', free: overview?.exportDisk?.free ?? null })
+      setExportDialog({ size: sizes?.[video.id] ?? null, exportDir: settings?.exportDir || '', free: overview?.exportDisk?.free ?? null, cloudReady: !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error })
     } catch (e) {
       setExportDialog({ error: e.message || 'Impossible de lire les réglages' })
+    }
+  }
+  // Vers le cloud : en tâche de fond, la notification arrive à la fin. Expédier ferme le lecteur,
+  // sinon Windows garde le fichier verrouillé et il ne peut pas être supprimé.
+  const sendToCloud = async (keepLocal) => {
+    setExportDialog((d) => ({ ...d, busy: true, error: '' }))
+    const el = videoRef.current
+    const cut = !keepLocal && el
+    if (cut) { el.pause(); el.removeAttribute('src'); el.load() }
+    try {
+      await startStorageJob('/cloud/upload', { ids: [video.id], keepLocal })
+      setExportDialog(null)
+      toast.info(keepLocal ? 'Copie dans le cloud en cours' : 'Expédition dans le cloud en cours', { icon: keepLocal ? '☁️' : '🚀', detail: video.title || undefined })
+      if (!keepLocal) handleClose()
+    } catch (e) {
+      setExportDialog((d) => ({ ...d, busy: false, error: e.message || 'Envoi impossible' }))
+      if (cut) { el.src = video.url; el.load() }
     }
   }
   const confirmExport = async () => {
@@ -628,11 +654,11 @@ export default function VideoPlayerModal() {
               <div className="player-video-wrap">
                 {isExported && (
                   <div className="exported-overlay">
-                    <div className="exported-overlay-icon">📤</div>
-                    <b>Vidéo exportée sur un autre disque</b>
-                    <span>Branche le disque d’export ou dépose son fichier dans le dossier de retour, puis réintègre-la.</span>
+                    <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📤'}</div>
+                    <b>{video.cloud ? 'Vidéo dans Google Drive' : 'Vidéo exportée sur un autre disque'}</b>
+                    <span>{video.cloud ? 'Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.' : 'Branche le disque d’export ou dépose son fichier dans le dossier de retour, puis réintègre-la.'}</span>
                     <button type="button" className="btn" disabled={reintegration === 'running'} onClick={reintegrateNow}>
-                      {reintegration === 'running' ? 'Réintégration…' : '📥 Réintégrer maintenant'}
+                      {reintegration === 'running' ? `Récupération…${recoverPct != null ? ` ${recoverPct} %` : ''}` : video.cloud ? '📥 Récupérer maintenant' : '📥 Réintégrer maintenant'}
                     </button>
                     {reintegration && reintegration !== 'running' && <small className="exported-overlay-error">{reintegration}</small>}
                   </div>
@@ -724,7 +750,7 @@ export default function VideoPlayerModal() {
                     {showPlaylistPopover && (
                       <AddToPlaylistPopover videoId={video.id} anchorRef={playlistBtnRef} onClose={() => setShowPlaylistPopover(false)} />
                     )}
-                    {!isExported && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Exporter vers l'autre disque (libère de la place)" onClick={openExport}>📤</button>}
+                    {!isExported && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Exporter : cloud ou autre disque" onClick={openExport}>📤</button>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Montage : couper, assembler avec d'autres vidéos, fondus, remplacer le fichier" onClick={openEditor}>🎬</button>
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Supprimer" onClick={() => { setDeleteError(''); setConfirmDeleteOpen(true) }}>🗑️</button>
                     {isFullscreenActive && (
@@ -953,25 +979,27 @@ export default function VideoPlayerModal() {
         <div className="modal-overlay" style={{ zIndex: 10500 }} onClick={(e) => { if (e.target === e.currentTarget && !exportDialog.busy) setExportDialog(null) }}>
           <div className="confirm-box export-confirm">
             <div className="export-confirm-icon">📤</div>
-            <h3>Exporter vers l’autre disque ?</h3>
+            <h3>Exporter la vidéo</h3>
             {exportDialog.loading ? <p className="export-confirm-text">Chargement…</p> : (
               <>
-                <p className="export-confirm-text">
-                  Le fichier de « {video.title || 'cette vidéo'} »{exportDialog.size != null && <> (<b>{formatBytes(exportDialog.size)}</b>)</>} sera déplacé
-                  {exportDialog.exportDir ? <> vers <code>{exportDialog.exportDir}</code>.</> : '.'} Sa fiche reste dans l’application avec le badge « Exportée ».
-                </p>
-                {!exportDialog.exportDir && <p className="export-confirm-warn">Aucun dossier d’export n’est configuré : règle-le dans Statistiques › Espace disque › 📁 Dossiers.</p>}
-                {exportDialog.exportDir && exportDialog.free == null && <p className="export-confirm-warn">Le disque d’export ne semble pas branché.</p>}
-                {exportDialog.free != null && exportDialog.size != null && exportDialog.size > exportDialog.free && <p className="export-confirm-warn">Pas assez de place sur le disque d’export ({formatBytes(exportDialog.free)} libres).</p>}
+                <p className="export-confirm-text">« {video.title || 'cette vidéo'} »{exportDialog.size != null && <> · <b>{formatBytes(exportDialog.size)}</b></>}. Sa fiche reste toujours dans l’application.</p>
+                <div className="export-choices">
+                  <button type="button" className="export-choice" disabled={exportDialog.busy || !exportDialog.cloudReady} onClick={() => sendToCloud(false)}>
+                    <span>🚀</span><span>Expédier dans le cloud<small>{exportDialog.cloudReady ? 'Envoyée, vérifiée, puis supprimée du PC' : 'Connecte d’abord Google Drive dans la page Stockage'}</small></span>
+                  </button>
+                  <button type="button" className="export-choice" disabled={exportDialog.busy || !exportDialog.cloudReady || video.cloud} onClick={() => sendToCloud(true)}>
+                    <span>☁️</span><span>Copier dans le cloud<small>{video.cloud ? 'Déjà copiée' : 'Gardée aussi sur le PC'}</small></span>
+                  </button>
+                  <button type="button" className="export-choice" disabled={exportDialog.busy || !exportDialog.exportDir || exportDialog.free == null || (exportDialog.size != null && exportDialog.size > exportDialog.free)} onClick={confirmExport}>
+                    <span>💽</span><span>Déplacer sur l’autre disque<small>{!exportDialog.exportDir ? 'Dossier à régler dans Stockage › 📁 Dossiers' : exportDialog.free == null ? 'Disque non branché' : exportDialog.size > exportDialog.free ? `Pas assez de place (${formatBytes(exportDialog.free)} libres)` : exportDialog.exportDir}</small></span>
+                  </button>
+                </div>
               </>
             )}
             {exportDialog.error && <p className="export-confirm-error">{exportDialog.error}</p>}
             {exportDialog.busy && <div className="export-confirm-progress"><span /></div>}
             <div className="confirm-actions">
               <button className="btn-secondary" style={{ width: 'auto' }} onClick={() => setExportDialog(null)} disabled={exportDialog.busy}>Annuler</button>
-              <button className="btn" style={{ width: 'auto' }} onClick={confirmExport} disabled={exportDialog.busy || exportDialog.loading || !exportDialog.exportDir}>
-                {exportDialog.busy ? 'Export en cours…' : '📤 Exporter'}
-              </button>
             </div>
           </div>
         </div>

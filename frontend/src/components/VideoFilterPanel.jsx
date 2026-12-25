@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import MultiFilterSelect from './MultiFilterSelect'
+import CreatorTiles from './CreatorTiles'
+import TagFilterList from './TagFilterList'
 import { levelToFilledStars } from '../utils'
 
 // Tris par critère : recliquer sur le critère actif inverse le sens (quand il en a deux).
@@ -149,36 +150,21 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
 
       <div className="fp-section">
         <span className="fp-section-title">Créateurs</span>
-        <div className="filter-select-row">
-          <MultiFilterSelect
-            values={creatorFilter}
-            onChange={setCreatorFilter}
-            items={creators}
-            counts={creatorCounts}
-            extraOptions={creatorExtraOptions}
-            matchMode={creatorMatch}
-            onMatchModeChange={setCreatorMatch}
-            minCount={5}
-            noun="créateur"
-            searchPlaceholder="Rechercher un créateur..."
-          />
-        </div>
+        <CreatorTiles
+          values={creatorFilter}
+          onChange={setCreatorFilter}
+          items={creators}
+          counts={creatorCounts}
+          extraOptions={creatorExtraOptions}
+          matchMode={creatorMatch}
+          onMatchModeChange={setCreatorMatch}
+        />
       </div>
 
       {tags.length > 0 && (
         <div className="fp-section">
           <span className="fp-section-title">Tags</span>
-          <div className="tag-filter-list">
-            {tags.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`tag-filter-chip ${tagFilter.includes(t) ? 'active' : ''}`}
-                aria-pressed={tagFilter.includes(t)}
-                onClick={() => toggleTagFilter(t)}
-              >{t}</button>
-            ))}
-          </div>
+          <TagFilterList tags={tags} selected={tagFilter} onToggle={toggleTagFilter} />
         </div>
       )}
 

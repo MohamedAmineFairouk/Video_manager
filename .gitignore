@@ -46,3 +46,6 @@ build/
 # Fichiers vidéo/thumbnail/storyboard déplacés ici par la suppression (voir VideoController) :
 # jamais du code source, à nettoyer manuellement par l'utilisateur.
 /a_supprimer/
+/dev_data/
+/cloud/
+client_secret*.json

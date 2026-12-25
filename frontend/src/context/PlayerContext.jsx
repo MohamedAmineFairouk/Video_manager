@@ -1,4 +1,6 @@
-import { createContext, useContext, useCallback, useState } from 'react'
+import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react'
+import { api } from '../api/client'
+import { useRecoveredTick } from '../storageJob'
 
 const PlayerContext = createContext(null)
 
@@ -15,6 +17,21 @@ export function PlayerProvider({ children }) {
   // Playlist en cours de lecture ({ id, name }) : la liste du lecteur montre alors toute
   // la playlist (vidéo en cours en surbrillance) au lieu des seules vidéos à suivre.
   const [playlistInfo, setPlaylistInfo] = useState(null)
+
+  // Une vidéo de la file revient du cloud ou de l'autre disque : elle devient lisible sans rien rouvrir.
+  const recoveredTick = useRecoveredTick()
+  const queueRef = useRef(queue)
+  queueRef.current = queue
+  useEffect(() => {
+    if (!queueRef.current.some((v) => v.exported)) return
+    api.get('/videos').then((all) => {
+      const byId = new Map(all.map((v) => [v.id, v]))
+      setQueue((prev) => prev.map((v) => {
+        const fresh = byId.get(v.id)
+        return v.exported && fresh && !fresh.exported ? { ...v, exported: false, cloud: fresh.cloud } : v
+      }))
+    }).catch(() => {})
+  }, [recoveredTick])
 
   const openPlayer = useCallback((videos, startIndex, handlers = {}) => {
     setQueue(videos)

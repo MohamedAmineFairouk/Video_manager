@@ -98,7 +98,7 @@ export default function QueueSearch({ onClose }) {
                 <div className="up-next-meta up-next-stats">
                   <span className="up-next-stars">{'★'.repeat(levelToFilledStars(v.sourceIndex))}</span>
                   {v.archived && <span title="Archivée">📦</span>}
-                  {v.exported && <span className="exported-badge" title="Fichier exporté sur un autre disque : à réintégrer pour la lire">📤 Exportée</span>}
+                  {v.exported && <span className="exported-badge" title="Fichier exporté sur un autre disque : à réintégrer pour la lire">{v.cloud ? '☁ Cloud' : '📤 Exportée'}</span>}
                   {aheadIds.has(v.id) && <span className="queue-search-in">✓ Dans la liste</span>}
                 </div>
                 {v.tags?.length > 0 && (

@@ -4,6 +4,8 @@ import { useAuth } from './context/AuthContext'
 import { PlayerProvider } from './context/PlayerContext'
 import VideoPlayerModal from './components/VideoPlayerModal'
 import ClipJobsTray from './components/ClipJobsTray'
+import { watchNewVideosJob } from './newVideosJob'
+import { watchStorageJob } from './storageJob'
 import { api } from './api/client'
 import { applyTheme } from './themes'
 
@@ -14,6 +16,9 @@ import RecentlyPage from './pages/RecentlyPage'
 import PlaylistsPage from './pages/PlaylistsPage'
 import PlaylistDetailPage from './pages/PlaylistDetailPage'
 import StatsPage from './pages/StatsPage'
+import StoragePage from './pages/StoragePage'
+import OrganizePage from './pages/OrganizePage'
+import SettingsPage from './pages/SettingsPage'
 
 function resolvePage(path) {
   if (path === '/' || path === '') return { Page: LibraryPage, name: 'index' }
@@ -22,7 +27,10 @@ function resolvePage(path) {
   if (path === '/playlists') return { Page: PlaylistsPage, name: 'playlists' }
   const playlistMatch = path.match(/^\/playlists\/(\d+)$/)
   if (playlistMatch) return { Page: PlaylistDetailPage, name: 'playlist-detail', props: { playlistId: playlistMatch[1] } }
-  if (path === '/settings' || path === '/stats') return { Page: StatsPage, name: 'stats' }
+  if (path === '/stats') return { Page: StatsPage, name: 'stats' }
+  if (path === '/storage') return { Page: StoragePage, name: 'storage' }
+  if (path === '/organize') return { Page: OrganizePage, name: 'organize' }
+  if (path === '/settings') return { Page: SettingsPage, name: 'settings' }
   return null
 }
 
@@ -39,6 +47,13 @@ export default function App() {
   useEffect(() => {
     if (authenticated !== true) return
     api.get('/config/theme').then((theme) => { if (theme) applyTheme(theme) }).catch(() => {})
+  }, [authenticated])
+
+  // Tâches de fond (nouvelles vidéos, export, cloud) : suivies depuis n'importe quelle page, notification à la fin.
+  useEffect(() => {
+    if (authenticated !== true) return
+    watchNewVideosJob()
+    watchStorageJob()
   }, [authenticated])
 
   useEffect(() => {

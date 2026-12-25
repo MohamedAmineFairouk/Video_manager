@@ -58,6 +58,20 @@ public class Video {
     @Column(length = 1000)
     private String exportedTo;
 
+    // Copie chiffrée dans Google Drive, que le fichier local soit gardé (exported = false) ou non.
+    // Taille et empreinte SHA-256 sont celles du fichier d'origine.
+    private String cloudFileId;
+    private String cloudSha256;
+    private Long cloudSize;
+    private LocalDateTime cloudAt;
+    private String cloudForFile; // fileName au moment de l'envoi : s'il a changé (découpe), la copie est périmée
+
+    /** Une copie à jour de cette vidéo est dans le cloud. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isInCloud() {
+        return cloudFileId != null && fileName != null && fileName.equals(cloudForFile);
+    }
+
     @Column(columnDefinition = "TEXT")
     private String comment;
 }

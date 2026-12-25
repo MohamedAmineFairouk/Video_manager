@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { api, thumbnailUrl } from '../api/client'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
+import { isOnlyInCloud, recoverVideos } from '../storageJob'
 
 // Générateur de playlist aléatoire : une suite ordonnée d'étapes (un tag + un nombre de vidéos),
 // avec un tirage pondéré qui favorise les vidéos peu vues tout en gardant de bonnes étoiles.
@@ -35,11 +36,12 @@ function loadConfig() {
         steps: saved.steps.map((s) => newStep(typeof s.tag === 'string' ? s.tag : ALL_TAGS, Math.max(1, Math.min(MAX_STEP_COUNT, Number(s.count) || 5)))),
         minStars: Math.max(1, Math.min(5, Number(saved.minStars) || 3)),
         discovery: Math.max(0, Math.min(100, Number.isFinite(saved.discovery) ? saved.discovery : 70)),
+        includeCloud: saved.includeCloud !== false,
         archived: ['hide', 'show', 'only'].includes(saved.archived) ? saved.archived : saved.includeArchived === true ? 'show' : 'hide',
       }
     }
   } catch { /* ignore */ }
-  return { steps: [newStep(ALL_TAGS, 10)], minStars: 3, discovery: 70, archived: 'hide' }
+  return { steps: [newStep(ALL_TAGS, 10)], minStars: 3, discovery: 70, archived: 'hide', includeCloud: true }
 }
 
 function defaultName(steps) {
@@ -82,6 +84,8 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
   const [minStars, setMinStars] = useState(initial.minStars)
   const [discovery, setDiscovery] = useState(initial.discovery)
   const [archived, setArchived] = useState(initial.archived)
+  const [includeCloud, setIncludeCloud] = useState(initial.includeCloud)
+  const [download, setDownload] = useState(true) // télécharger les vidéos du cloud retenues
   const [name, setName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
 
@@ -99,10 +103,10 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        steps: steps.map(({ tag, count }) => ({ tag, count })), minStars, discovery, archived,
+        steps: steps.map(({ tag, count }) => ({ tag, count })), minStars, discovery, archived, includeCloud,
       }))
     } catch { /* ignore */ }
-  }, [steps, minStars, discovery, archived])
+  }, [steps, minStars, discovery, archived, includeCloud])
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape' && !saving) onClose() }
@@ -111,8 +115,10 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
   }, [onClose, saving])
 
   // Vidéos éligibles : assez d'étoiles, et selon le choix archivées / non archivées / toutes.
-  const eligible = useMemo(() => (videos || []).filter((v) => !v.exported && starsOf(v) >= minStars
-    && (archived === 'show' || (archived === 'only' ? v.archived : !v.archived))), [videos, minStars, archived])
+  // Celles qui ne sont que dans le cloud sont proposées aussi : elles se téléchargent à la création.
+  const usable = useCallback((v) => !v.exported || (includeCloud && isOnlyInCloud(v)), [includeCloud])
+  const eligible = useMemo(() => (videos || []).filter((v) => usable(v) && starsOf(v) >= minStars
+    && (archived === 'show' || (archived === 'only' ? v.archived : !v.archived))), [videos, minStars, archived, usable])
 
   const tagCounts = useMemo(() => {
     const m = new Map()
@@ -178,6 +184,8 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
   const totalMs = allPicked.reduce((acc, v) => acc + (v.durationMs || 0), 0)
   const neverSeen = allPicked.filter((v) => !v.viewCount).length
   const avgStars = allPicked.length ? allPicked.reduce((a, v) => a + starsOf(v), 0) / allPicked.length : 0
+  const cloudPicked = allPicked.filter(isOnlyInCloud)
+  const cloudTotal = (videos || []).filter(isOnlyInCloud).length
   const requested = steps.reduce((a, s) => a + s.count, 0)
 
   const create = async () => {
@@ -189,6 +197,7 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
       await Promise.all(ids.map((id) => api.post(`/playlists/${created.id}/videos`, { videoId: id })))
       await api.post(`/playlists/${created.id}/reorder`, ids) // ajouts en parallèle : on fixe l'ordre ensuite
       toast.success('Playlist générée', { icon: '🎲', detail: `« ${finalName} » · ${ids.length} vidéos` })
+      if (download) recoverVideos(allPicked)
       onCreated(created)
     } catch (e) {
       toast.error('La génération a échoué', { detail: e.message })
@@ -198,7 +207,9 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
 
   const playNow = () => {
     if (!allPicked.length) return
-    onPlay(allPicked)
+    if (download) recoverVideos(allPicked)
+    // Les vidéos déjà sur le PC d'abord, le temps que celles du cloud arrivent.
+    onPlay([...allPicked.filter((v) => !v.exported), ...cloudPicked])
   }
 
   return createPortal(
@@ -288,7 +299,7 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
               <span className="gen-label">Vidéos archivées</span>
               <div className="gen-segment" role="radiogroup">
                 {ARCHIVE_OPTIONS.map((o) => {
-                  const count = (videos || []).filter((v) => !v.exported && starsOf(v) >= minStars
+                  const count = (videos || []).filter((v) => usable(v) && starsOf(v) >= minStars
                     && (o.value === 'show' || (o.value === 'only' ? v.archived : !v.archived))).length
                   return (
                     <button
@@ -307,6 +318,13 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
                 })}
               </div>
             </div>
+
+            {cloudTotal > 0 && (
+              <label className="st-check">
+                <input type="checkbox" checked={includeCloud} onChange={(e) => setIncludeCloud(e.target.checked)} />
+                ☁ Inclure les vidéos du cloud ({cloudTotal})
+              </label>
+            )}
 
             <button type="button" className="gen-generate" onClick={generate} disabled={!videos}>
               <span className="gen-dice">🎲</span> {result ? 'Regénérer' : 'Générer'}
@@ -343,6 +361,7 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
                         <span className="gen-row-title" title={v.title}>{v.title || v.fileName || 'Vidéo sans titre'}</span>
                         <span className="gen-row-meta">
                           <StarRow value={starsOf(v)} />
+                          {isOnlyInCloud(v) && <span className="exported-badge" title="À télécharger depuis Google Drive">☁ Cloud</span>}
                           {v.viewCount ? <span className="gen-views">👁 {v.viewCount}</span> : <span className="gen-new">Jamais vue</span>}
                           {formatDuration(v.durationMs) && <span className="gen-duration">{formatDuration(v.durationMs)}</span>}
                         </span>
@@ -360,6 +379,12 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
         </div>
 
         <footer className="gen-footer">
+          {cloudPicked.length > 0 && (
+            <label className="st-check" style={{ marginRight: 'auto' }}>
+              <input type="checkbox" checked={download} onChange={(e) => setDownload(e.target.checked)} />
+              📥 Télécharger {cloudPicked.length > 1 ? `les ${cloudPicked.length} vidéos` : 'la vidéo'} du cloud
+            </label>
+          )}
           <button type="button" className="btn-secondary gen-footer-btn" onClick={onClose} disabled={saving}>Annuler</button>
           <button type="button" className="btn-secondary gen-footer-btn" onClick={playNow} disabled={!allPicked.length || saving}>▶ Lire sans enregistrer</button>
           <button type="button" className="btn gen-footer-btn" onClick={create} disabled={!allPicked.length || !finalName || saving}>

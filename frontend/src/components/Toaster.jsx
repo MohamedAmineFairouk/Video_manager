@@ -39,13 +39,6 @@ function ToastItem({ item, onDone }) {
       onClick={() => setLeaving(true)}
     >
       <span className="toast-icon">{item.icon || DEFAULT_ICONS[item.type]}</span>
-      {/* Anneau qui se vide pendant l'affichage. */}
-      <svg className="toast-ring" viewBox="0 0 44 44" aria-hidden="true">
-        <circle
-          cx="22" cy="22" r="20"
-          style={{ animationDuration: `${item.duration}ms`, animationPlayState: paused || leaving ? 'paused' : 'running' }}
-        />
-      </svg>
     </div>
   )
 }

@@ -1,7 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, thumbnailUrl } from '../api/client'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
+import { startStorageJob, useStorageJob } from '../storageJob'
+import { requestClipNotificationPermission } from './ClipJobsTray'
+import CloudCard from './CloudCard'
+import ExportedVideos from './ExportedVideos'
 
 export function formatBytes(bytes) {
   const b = Number(bytes) || 0
@@ -14,9 +18,10 @@ export function formatBytes(bytes) {
 
 const SETTINGS_KEY = 'ar44.storage.criteria'
 const DEFAULT_CRITERIA = { maxViews: 1, maxStars: 2, months: 6, skipFavorites: true, sort: 'size' }
+const ALL_VIEWS = 1e9
+const VIEW_OPTIONS = [0, 1, 3, ALL_VIEWS]
 const MONTH_OPTIONS = [
   { value: 0, label: 'Peu importe' },
-  { value: 1, label: '1 mois' },
   { value: 3, label: '3 mois' },
   { value: 6, label: '6 mois' },
   { value: 12, label: '1 an' },
@@ -27,12 +32,6 @@ const SORTS = [
   { value: 'stars', label: 'Moins bien notées' },
   { value: 'old', label: 'Pas vues depuis longtemps' },
 ]
-const LOCATION = {
-  return: { label: 'Dans le dossier de retour', cls: 'ok', icon: '📥' },
-  export: { label: 'Sur le disque d’export', cls: 'ok', icon: '💽' },
-  library: { label: 'Déjà dans la bibliothèque', cls: 'ok', icon: '✔' },
-  missing: { label: 'Disque non branché', cls: 'off', icon: '⏏' },
-}
 
 function loadCriteria() {
   try { return { ...DEFAULT_CRITERIA, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') } } catch { return DEFAULT_CRITERIA }
@@ -98,6 +97,63 @@ function DiskGauge({ title, icon, disk, segments, note }) {
   )
 }
 
+// Nombre libre, à côté des choix tout prêts. Vide pendant la saisie : l'ancienne valeur reste appliquée.
+function NumberChip({ value, custom, suffix, max, onChange }) {
+  const [draft, setDraft] = useState(null)
+  return (
+    <label className={`st-num ${custom ? 'active' : ''}`} title="Tape le nombre que tu veux">
+      <input
+        type="number" min="0" max={max}
+        value={draft ?? value}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          const n = parseInt(e.target.value, 10)
+          if (n >= 0) onChange(Math.min(max, n))
+        }}
+        onBlur={() => setDraft(null)}
+      />
+      {suffix}
+    </label>
+  )
+}
+
+const JOB_TITLES = {
+  export: '📤 Export en cours',
+  backup: '☁ Copie dans le cloud',
+  cloud: '🚀 Expédition dans le cloud',
+  'cloud-remove': '🗑 Suppression du cloud',
+}
+
+// Où sont les vidéos : PC seulement, PC + cloud, cloud seulement.
+function Placement({ overview }) {
+  const parts = [
+    { key: 'local', icon: '🖥', label: 'Sur le PC seulement', ...overview.localOnly },
+    { key: 'both', icon: '🖥☁', label: 'PC + cloud', ...overview.both },
+    { key: 'cloud', icon: '☁', label: 'Cloud seulement', ...overview.cloudOnly },
+  ]
+  const total = parts.reduce((a, p) => a + p.bytes, 0)
+  return (
+    <div className="st-card">
+      <div className="st-card-title">📍 Où sont mes vidéos</div>
+      <div className="st-bar">
+        {parts.map((p) => <span key={p.key} className={`st-bar-seg pl-${p.key}`} style={{ width: `${total ? (p.bytes / total) * 100 : 0}%` }} title={`${p.label} : ${formatBytes(p.bytes)}`} />)}
+      </div>
+      <div className="pl-parts">
+        {parts.map((p) => (
+          <div key={p.key} className={`pl-part pl-${p.key}`}>
+            <span>{p.icon} {p.label}</span>
+            <b>{formatBytes(p.bytes)}</b>
+            <small>{p.count} vidéo{p.count > 1 ? 's' : ''}</small>
+          </div>
+        ))}
+      </div>
+      <p className="st-muted" style={{ margin: '10px 0 0' }}>
+        Total sur le PC : <b>{formatBytes(overview.localOnly.bytes + overview.both.bytes)}</b> · total dans le cloud : <b>{formatBytes(overview.both.bytes + overview.cloudOnly.bytes)}</b>
+      </p>
+    </div>
+  )
+}
+
 function JobBanner({ job }) {
   if (!job) return null
   const pct = job.bytesTotal ? Math.min(100, (job.bytesDone / job.bytesTotal) * 100) : (job.total ? (job.done / job.total) * 100 : 0)
@@ -105,8 +161,8 @@ function JobBanner({ job }) {
     <div className="st-job">
       <div className="st-job-head">
         <span className="st-job-spinner" />
-        <b>{job.kind === 'export' ? '📤 Export en cours' : '📥 Réintégration en cours'}</b>
-        <span className="st-muted">{job.done}/{job.total} · {formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</span>
+        <b>{JOB_TITLES[job.kind] || '📥 Récupération en cours'}</b>
+        <span className="st-muted">{job.done}/{job.total}{job.bytesTotal > 0 && ` · ${formatBytes(job.bytesDone)} / ${formatBytes(job.bytesTotal)}`}</span>
       </div>
       <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>
       {job.current && <span className="st-muted st-ellipsis">{job.current}</span>}
@@ -125,24 +181,25 @@ export default function StorageSection() {
   const [exported, setExported] = useState([])
   const [criteria, setCriteria] = useState(loadCriteria)
   const [selected, setSelected] = useState(() => new Set())
-  const [exportedSel, setExportedSel] = useState(() => new Set())
-  const [job, setJob] = useState(null)
+  const { job, finishedCount } = useStorageJob()
+  const [cloud, setCloud] = useState(null)
+  const [cloudVideos, setCloudVideos] = useState([])
   const [showSettings, setShowSettings] = useState(false)
   const [dirs, setDirs] = useState({ exportDir: '', returnDir: '' })
   const [error, setError] = useState('')
   const [limit, setLimit] = useState(40)
-  const pollRef = useRef(null)
-  const jobRef = useRef(null)
 
   const load = useCallback(async () => {
     try {
-      const [ov, vids, sz, ex] = await Promise.all([
+      const [ov, vids, sz, ex, cl] = await Promise.all([
         api.get('/storage/overview'),
         api.get('/videos'),
         api.get('/storage/sizes'),
         api.get('/storage/exported'),
+        api.get('/cloud/videos'),
       ])
       setOverview(ov)
+      setCloudVideos(Array.isArray(cl) ? cl : [])
       setVideos(Array.isArray(vids) ? vids : [])
       setSizes(sz || {})
       setExported(Array.isArray(ex) ? ex : [])
@@ -153,31 +210,14 @@ export default function StorageSection() {
     }
   }, [])
 
-  const poll = useCallback(async () => {
-    clearTimeout(pollRef.current)
-    let j = null
-    try { j = await api.get('/storage/job') } catch { j = null }
-    if (j && typeof j === 'object' && !j.finished) {
-      jobRef.current = j
-      setJob(j)
-      pollRef.current = setTimeout(poll, 700)
-      return
-    }
-    const prev = jobRef.current
-    jobRef.current = null
-    setJob(null)
-    if (prev && j && j.finished) {
-      const what = j.kind === 'export' ? 'exportée' : 'réintégrée'
-      if (j.ok) toast.success(`${j.ok} vidéo${j.ok > 1 ? 's' : ''} ${what}${j.ok > 1 ? 's' : ''}`, { icon: j.kind === 'export' ? '📤' : '📥' })
-      if (j.errors?.length) toast.error(`${j.errors.length} échec${j.errors.length > 1 ? 's' : ''}`, { detail: j.errors.join('\n') })
-      window.dispatchEvent(new Event('ar44:videos-changed'))
-      setSelected(new Set())
-      setExportedSel(new Set())
-      load()
-    }
-  }, [load])
+  const loadCloud = useCallback(() => api.get('/cloud/status').then(setCloud).catch(() => {}), [])
 
-  useEffect(() => { load(); poll(); return () => clearTimeout(pollRef.current) }, [load, poll])
+  // Au chargement, puis à chaque tâche terminée.
+  useEffect(() => {
+    setSelected(new Set())
+    load()
+    loadCloud()
+  }, [load, loadCloud, finishedCount])
   useEffect(() => { localStorage.setItem(SETTINGS_KEY, JSON.stringify(criteria)) }, [criteria])
   useEffect(() => { setLimit(40) }, [criteria])
 
@@ -229,16 +269,17 @@ export default function StorageSection() {
 
   const startJob = async (path, body) => {
     try {
-      const j = await api.post(path, body)
-      jobRef.current = j
-      setJob(j)
-      setTimeout(poll, 500)
+      requestClipNotificationPermission()
+      await startStorageJob(path, body)
     } catch (e) {
       toast.error(e.message || 'Opération impossible')
     }
   }
 
   const exportSelected = () => startJob('/storage/export', { ids: [...selected] })
+  const copyToCloud = () => startJob('/cloud/upload', { ids: [...selected], keepLocal: true })
+  const shipToCloud = (ids) => startJob('/cloud/upload', { ids, keepLocal: false })
+  const removeFromCloud = (ids) => startJob('/cloud/remove', { ids })
   const reintegrateFromReturn = () => startJob('/storage/reintegrate', { ids: [] })
   const reintegrate = (ids) => startJob('/storage/reintegrate', { ids })
 
@@ -249,10 +290,14 @@ export default function StorageSection() {
   const exportDisk = overview.exportDisk
   const exportFree = exportDisk?.free ?? null
   const notEnough = exportFree != null && selectedBytes > exportFree && exportDisk?.root !== vd?.root
-  const returnCount = exported.filter((e) => e.location === 'return' || e.location === 'library').length
-  const reachable = exported.filter((e) => e.location !== 'missing')
   const maxCreator = Math.max(1, ...overview.topCreators.map((c) => c.bytes))
   const busy = !!job
+  const cloudReady = !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error
+  const cloudFree = cloudReady && cloud.limit > 0 ? cloud.limit - cloud.used : null
+  const inCloud = new Set((videos || []).filter((v) => v.cloud).map((v) => v.id))
+  const toUpload = [...selected].filter((id) => !inCloud.has(id)).reduce((a, id) => a + (sizes[id] || 0), 0)
+  const cloudFull = cloudFree != null && toUpload > cloudFree
+  const cloudBytes = cloudVideos.reduce((a, v) => a + (v.size || 0), 0)
 
   return (
     <div className="st-root">
@@ -269,7 +314,7 @@ export default function StorageSection() {
             { key: 'arch', label: 'Archivées', bytes: overview.archived.bytes, cls: 'arch' },
             { key: 'trash', label: 'Corbeille', bytes: overview.trash.bytes, cls: 'trash' },
           ]}
-          note={selectedBytes > 0 && vd?.total ? <p className="st-gain">Après export de la sélection : <b>{formatBytes(vd.free + selectedBytes)}</b> libres (+{formatBytes(selectedBytes)})</p> : null}
+          note={selectedBytes > 0 && vd?.total ? <p className="st-gain">Après expédition de la sélection : <b>{formatBytes(vd.free + selectedBytes)}</b> libres (+{formatBytes(selectedBytes)})</p> : null}
         />
         <DiskGauge
           title="Disque d’export"
@@ -278,6 +323,15 @@ export default function StorageSection() {
           segments={[{ key: 'exp', label: 'Vidéos exportées', bytes: overview.exported.bytes, cls: 'exp' }]}
           note={selectedBytes > 0 && exportFree != null ? <p className={`st-gain ${notEnough ? 'danger' : ''}`}>{notEnough ? `⚠ Pas assez de place pour la sélection (${formatBytes(selectedBytes)})` : `La sélection y prendra ${formatBytes(selectedBytes)}`}</p> : null}
         />
+        {cloudReady && cloud.limit > 0 && (
+          <DiskGauge
+            title="Google Drive"
+            icon="☁"
+            disk={{ root: cloud.email, total: cloud.limit, free: Math.max(0, cloudFree) }}
+            segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: cloudBytes, cls: 'exp' }]}
+            note={toUpload > 0 ? <p className={`st-gain ${cloudFull ? 'danger' : ''}`}>{cloudFull ? `⚠ Pas assez de place pour la sélection (${formatBytes(toUpload)})` : `La sélection y prendra ${formatBytes(toUpload)}`}</p> : null}
+          />
+        )}
       </div>
 
       <div className="st-tiles">
@@ -291,6 +345,8 @@ export default function StorageSection() {
         {overview.orphans.count > 0 && <div className="st-tile warn" title="Fichiers présents dans le dossier des vidéos mais inconnus de l'application"><span>❔</span><b>{formatBytes(overview.orphans.bytes)}</b><small>{overview.orphans.count} fichiers non importés</small></div>}
         {overview.missing.count > 0 && <div className="st-tile warn"><span>⚠</span><b>{overview.missing.count}</b><small>vidéos sans fichier</small></div>}
       </div>
+
+      <Placement overview={overview} />
 
       {/* ---------- Répartition ---------- */}
       <div className="st-split">
@@ -322,14 +378,16 @@ export default function StorageSection() {
         </div>
       </div>
 
+      <CloudCard status={cloud} onStatus={setCloud} onRefresh={loadCloud} />
+
       {/* ---------- Candidates à l'export ---------- */}
       <div className="st-card">
         <div className="st-card-title">
-          💤 Peu regardées · à exporter
+          💤 Peu regardées · à copier ou expédier
           <span className="st-count">{candidates.length} vidéos · {formatBytes(candidatesBytes)}</span>
           <button type="button" className="st-link" onClick={() => setShowSettings((s) => !s)}>📁 Dossiers</button>
         </div>
-        <p className="st-muted" style={{ margin: '0 0 10px' }}>Les vidéos que tu gardes mais regardes peu et qui sont mal notées. Exporte-les sur l’autre disque : leur fiche reste dans l’application avec un badge « Exportée ».</p>
+        <p className="st-muted" style={{ margin: '0 0 10px' }}>Les vidéos que tu gardes mais regardes peu et qui sont mal notées. <b>Copier</b> les garde sur le PC et dans le cloud ; <b>Expédier</b> les envoie dans le cloud puis les supprime du PC. Leur fiche reste toujours dans l’application.</p>
 
         {showSettings && (
           <div className="st-settings">
@@ -352,7 +410,8 @@ export default function StorageSection() {
           <div>
             <span className="st-label">Vues max</span>
             <div className="st-chips">
-              {[0, 1, 2, 3, 5].map((n) => <button key={n} type="button" className={`st-chip ${criteria.maxViews === n ? 'active' : ''}`} onClick={() => setC({ maxViews: n })}>{n === 0 ? 'Jamais vues' : `≤ ${n}`}</button>)}
+              {VIEW_OPTIONS.map((n) => <button key={n} type="button" className={`st-chip ${criteria.maxViews === n ? 'active' : ''}`} onClick={() => setC({ maxViews: n })}>{n === 0 ? 'Jamais vues' : n === ALL_VIEWS ? 'Toutes' : `≤ ${n}`}</button>)}
+              <NumberChip value={criteria.maxViews === ALL_VIEWS ? '' : criteria.maxViews} custom={!VIEW_OPTIONS.includes(criteria.maxViews)} suffix="vues" max={9999} onChange={(n) => setC({ maxViews: n })} />
             </div>
           </div>
           <div>
@@ -365,6 +424,7 @@ export default function StorageSection() {
             <span className="st-label">Pas vues depuis</span>
             <div className="st-chips">
               {MONTH_OPTIONS.map((o) => <button key={o.value} type="button" className={`st-chip ${criteria.months === o.value ? 'active' : ''}`} onClick={() => setC({ months: o.value })}>{o.label}</button>)}
+              <NumberChip value={criteria.months} custom={!MONTH_OPTIONS.some((o) => o.value === criteria.months)} suffix="mois" max={240} onChange={(n) => setC({ months: n })} />
             </div>
           </div>
           <div>
@@ -397,6 +457,7 @@ export default function StorageSection() {
                       <span>👁 {v.viewCount ?? 0}</span>
                       <span>{lastSeenLabel(v.lastWatchedAt)}</span>
                       {v.archived && <span>📦 archivée</span>}
+                      {v.cloud && <span title="Déjà copiée : l’expédier la supprime seulement du PC">☁ déjà dans le cloud</span>}
                       {v.creators?.length > 0 && <span className="st-ellipsis">{v.creators.join(', ')}</span>}
                     </span>
                   </span>
@@ -410,65 +471,43 @@ export default function StorageSection() {
         )}
 
         <div className={`st-footer ${selected.size ? 'show' : ''}`}>
-          <span><b>{selected.size}</b> sélectionnée{selected.size > 1 ? 's' : ''} · <b>{formatBytes(selectedBytes)}</b> libérés</span>
+          <span><b>{selected.size}</b> sélectionnée{selected.size > 1 ? 's' : ''} · <b>{formatBytes(selectedBytes)}</b></span>
           <button type="button" className="btn-secondary st-btn" onClick={() => setSelected(new Set())}>Désélectionner</button>
           <button
             type="button"
             className="btn st-btn"
+            disabled={busy || !selected.size || !cloudReady || cloudFull}
+            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive' : 'Copier dans le cloud et garder sur le PC'}
+            onClick={copyToCloud}
+          >☁ Copier</button>
+          <button
+            type="button"
+            className="btn st-btn"
+            disabled={busy || !selected.size || !cloudReady || cloudFull}
+            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
+            onClick={() => shipToCloud([...selected])}
+          >🚀 Expédier</button>
+          <button
+            type="button"
+            className="btn-secondary st-btn"
             disabled={busy || !selected.size || !overview.settings?.exportDir || notEnough}
             title={!overview.settings?.exportDir ? 'Choisis d’abord le dossier d’export' : undefined}
             onClick={exportSelected}
-          >📤 Exporter vers l’autre disque</button>
+          >💽 Autre disque</button>
         </div>
       </div>
 
-      {/* ---------- Exportées ---------- */}
-      <div className="st-card">
-        <div className="st-card-title">
-          📤 Vidéos exportées
-          <span className="st-count">{exported.length} · {formatBytes(overview.exported.bytes)}</span>
-        </div>
-        <div className="st-return">
-          <div>
-            <b>📥 Réintégrer</b>
-            <p className="st-muted">Copie les fichiers exportés dans <code>{overview.settings?.returnDir}</code>, puis clique ici : l’application les reconnaît et les remet dans la bibliothèque.</p>
-          </div>
-          <button type="button" className="btn st-btn" disabled={busy || !returnCount} onClick={reintegrateFromReturn}>
-            {returnCount ? `Réintégrer ${returnCount} vidéo${returnCount > 1 ? 's' : ''} du dossier` : 'Rien dans le dossier de retour'}
-          </button>
-        </div>
-        {exported.length === 0 ? (
-          <div className="st-empty">Aucune vidéo exportée pour l’instant.</div>
-        ) : (
-          <>
-            <div className="st-list compact">
-              {exported.map((e) => {
-                const loc = LOCATION[e.location] || LOCATION.missing
-                return (
-                  <label key={e.id} className={`st-row ${exportedSel.has(e.id) ? 'selected' : ''}`}>
-                    <input type="checkbox" disabled={e.location === 'missing'} checked={exportedSel.has(e.id)} onChange={() => setExportedSel((s) => { const n = new Set(s); if (n.has(e.id)) n.delete(e.id); else n.add(e.id); return n })} />
-                    <img src={thumbnailUrl(e.id)} alt="" loading="lazy" />
-                    <span className="st-row-main">
-                      <span className="st-ellipsis" title={e.title}>{e.title}</span>
-                      <span className="st-row-meta">
-                        <span>exportée le {e.exportedAt ? new Date(e.exportedAt).toLocaleDateString('fr-FR') : '?'}</span>
-                        <span className="st-ellipsis" title={e.exportedTo}>{e.exportedTo}</span>
-                      </span>
-                    </span>
-                    <span className={`st-loc ${loc.cls}`} title={loc.label}>{loc.icon} {loc.label}</span>
-                    <b className="st-size">{formatBytes(e.size)}</b>
-                    <button type="button" className="st-row-btn" disabled={busy || e.location === 'missing'} onClick={(ev) => { ev.preventDefault(); reintegrate([e.id]) }} title="Remettre cette vidéo dans la bibliothèque">📥</button>
-                  </label>
-                )
-              })}
-            </div>
-            <div className="st-list-actions">
-              <span className="st-muted">{reachable.length} fichier{reachable.length > 1 ? 's' : ''} accessible{reachable.length > 1 ? 's' : ''} maintenant</span>
-              <button type="button" className="btn-secondary st-btn" disabled={busy || !exportedSel.size} onClick={() => reintegrate([...exportedSel])}>📥 Réintégrer la sélection ({exportedSel.size})</button>
-            </div>
-          </>
-        )}
-      </div>
+      <ExportedVideos
+        cloudVideos={cloudVideos}
+        exported={exported}
+        returnDir={overview.settings?.returnDir}
+        busy={busy}
+        cloudReady={cloudReady}
+        onRecover={reintegrate}
+        onRecoverFolder={reintegrateFromReturn}
+        onShip={shipToCloud}
+        onRemove={removeFromCloud}
+      />
     </div>
   )
 }

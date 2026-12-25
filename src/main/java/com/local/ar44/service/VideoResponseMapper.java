@@ -53,6 +53,7 @@ public class VideoResponseMapper {
         response.setViewCount(videoWatchLogRepository.countByVideoId(video.getId()));
         response.setComment(video.getComment());
         response.setExported(Boolean.TRUE.equals(video.getExported()));
+        response.setCloud(video.isInCloud());
         response.setLastWatchedAt(video.getLastWatchedAt());
         return response;
     }

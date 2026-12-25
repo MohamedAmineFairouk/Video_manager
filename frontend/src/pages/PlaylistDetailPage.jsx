@@ -13,6 +13,8 @@ import { useRouter } from '../router'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
 import { toast } from '../toast'
+import CloudDownloadBar from '../components/CloudDownloadBar'
+import { useRecoveredTick } from '../storageJob'
 
 export default function PlaylistDetailPage({ playlistId }) {
   const [playlist, setPlaylist] = useState(null)
@@ -54,6 +56,15 @@ export default function PlaylistDetailPage({ playlistId }) {
   }
 
   useEffect(() => { load(); setSelected(new Set()) }, [playlistId])
+
+  // Vidéos revenues du cloud : seul leur état change, l'ordre affiché n'est pas touché.
+  const recoveredTick = useRecoveredTick()
+  useEffect(() => {
+    api.get(`/playlists/${playlistId}`).then((data) => {
+      const byId = new Map((data.videos || []).map((v) => [v.id, v]))
+      setPlaylist((p) => (p && p.id === data.id ? { ...p, videos: p.videos.map((v) => (byId.has(v.id) ? { ...v, exported: byId.get(v.id).exported, cloud: byId.get(v.id).cloud } : v)) } : p))
+    }).catch(() => {})
+  }, [recoveredTick])
 
   const saveRename = async () => {
     const name = nameDraft.trim()
@@ -193,6 +204,8 @@ export default function PlaylistDetailPage({ playlistId }) {
                 <button className="btn-secondary danger-button" onClick={() => setConfirmDeleteOpen(true)}>Supprimer</button>
               </div>
             </div>
+
+            <CloudDownloadBar videos={playlistVideos} />
 
             <div className="list-controls">
               <div />
