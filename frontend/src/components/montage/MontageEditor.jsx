@@ -3,6 +3,7 @@ import { api, storyboardUrl, thumbnailUrl } from '../../api/client'
 import { STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../../utils'
 import { requestClipNotificationPermission } from '../ClipJobsTray'
 import { toast } from '../../toast'
+import { previewUrl } from '../NewVideosModal'
 import VideoPickerModal from './VideoPickerModal'
 import { formatTime, parseTime } from './time'
 
@@ -82,7 +83,7 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
   const [error, setError] = useState('')
 
   const [picker, setPicker] = useState(null) // { kind: 'insert' | 'replace' | 'swap' }
-  const [confirm, setConfirm] = useState(null) // { kind: 'replace' | 'swap' | 'close', video? }
+  const [confirm, setConfirm] = useState(null) // { kind: 'replace' | 'swap' | 'close', video? | newFile? }
 
   // ---------- Dérivés ----------
   const starts = useMemo(() => {
@@ -387,14 +388,17 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
     }
   }
 
-  const submitSwap = async (from) => {
+  // from : { video } de la bibliothèque, ou { newFile } du dossier « Nouvelles vidéos »
+  const submitSwap = async ({ video: from, newFile }) => {
     setConfirm(null)
     setBusy(true)
     try {
       videoRef.current?.pause()
-      const job = await api.post(`/videos/${video.id}/replace-file?fromVideoId=${from.id}`)
+      const job = newFile
+        ? await api.post(`/videos/${video.id}/replace-file/new`, { name: newFile.name })
+        : await api.post(`/videos/${video.id}/replace-file?fromVideoId=${from.id}`)
       window.dispatchEvent(new CustomEvent('ar44:clip-job-started', { detail: job }))
-      toast.info('Remplacement du fichier lancé', { icon: '⇄', detail: from.title })
+      toast.info('Remplacement du fichier lancé', { icon: '⇄', detail: newFile ? newFile.name : from.title })
       onReleaseSource?.()
       onClose()
     } catch (e) {
@@ -452,7 +456,7 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
           <div className="mt-header-actions">
             <button type="button" className="mt-ghost-btn" disabled={!past.length} onClick={undo} title="Annuler (Ctrl+Z)">↶ Annuler</button>
             <button type="button" className="mt-ghost-btn" disabled={!future.length} onClick={redo} title="Rétablir (Ctrl+Y)">↷ Rétablir</button>
-            <button type="button" className="mt-ghost-btn" onClick={() => setPicker({ kind: 'swap' })} disabled={busy} title="Remplacer le fichier de cette vidéo par celui d'une autre vidéo de la bibliothèque">⇄ Remplacer le fichier…</button>
+            <button type="button" className="mt-ghost-btn" onClick={() => setPicker({ kind: 'swap' })} disabled={busy} title="Remplacer le fichier de cette vidéo par celui d'une autre vidéo de la bibliothèque ou par une nouvelle vidéo">⇄ Remplacer le fichier…</button>
             <button type="button" className="mt-round-btn" title="Fermer (Échap)" onClick={requestClose} disabled={busy}>✕</button>
           </div>
         </header>
@@ -713,6 +717,21 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
                   </div>
                 </>
               )}
+              {confirm.kind === 'swap' && confirm.newFile && (
+                <>
+                  <h4>⇄ Remplacer par une nouvelle vidéo ?</h4>
+                  <div className="mt-swap-preview">
+                    <div><img src={previewUrl(confirm.newFile)} alt="" /><span title={confirm.newFile.name}>{confirm.newFile.name}</span><small>nouvelle vidéo</small></div>
+                    <span className="mt-swap-arrow">→</span>
+                    <div><img src={thumbnailUrl(video.id)} alt="" /><span>{video.title}</span><small>fiche conservée</small></div>
+                  </div>
+                  <p>« {confirm.newFile.name} » devient le fichier de « {video.title} ». La fiche (titre, tags, étoiles, vues, playlists) est conservée, sauf les ancres 📍 de l’ancienne vidéo, qui sont effacées. L’ancien fichier part dans <b>a_supprimer</b>. La nouvelle vidéo quitte le dossier une fois sa copie vérifiée.</p>
+                  <div className="mt-confirm-actions">
+                    <button type="button" className="btn-secondary" onClick={() => setConfirm(null)}>Annuler</button>
+                    <button type="button" className="btn danger" onClick={() => submitSwap(confirm)}>Remplacer le fichier</button>
+                  </div>
+                </>
+              )}
               {confirm.kind === 'swap' && confirm.video && (
                 <>
                   <h4>⇄ Remplacer le fichier ?</h4>
@@ -724,7 +743,7 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
                   <p>Le fichier de « {video.title} » sera remplacé par une copie de celui de « {confirm.video.title} ». La fiche (titre, tags, étoiles, vues, playlists) est conservée, l’ancien fichier part dans <b>a_supprimer</b>. L’autre vidéo n’est pas modifiée.</p>
                   <div className="mt-confirm-actions">
                     <button type="button" className="btn-secondary" onClick={() => setConfirm(null)}>Annuler</button>
-                    <button type="button" className="btn danger" onClick={() => submitSwap(confirm.video)}>Remplacer le fichier</button>
+                    <button type="button" className="btn danger" onClick={() => submitSwap(confirm)}>Remplacer le fichier</button>
                   </div>
                 </>
               )}
@@ -736,6 +755,7 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
           <VideoPickerModal
             title={picker.kind === 'swap' ? 'Choisir la vidéo dont le fichier remplacera celui-ci' : picker.kind === 'replace' ? `Remplacer le clip ${sel + 1} par…` : 'Ajouter un passage'}
             mode={picker.kind === 'swap' ? 'video' : 'range'}
+            newVideos={picker.kind === 'swap'}
             excludeId={picker.kind === 'swap' ? video.id : undefined}
             actions={picker.kind === 'replace'
               ? [{ id: 'replace', label: `⇄ Remplacer le clip ${sel + 1}`, primary: true }]
@@ -745,7 +765,7 @@ export default function MontageEditor({ video, startTime = 0, onClose, onRelease
                 { id: 'end', label: '＋ À la fin', primary: true },
               ]}
             onPick={(p) => {
-              if (picker.kind === 'swap') { setPicker(null); setConfirm({ kind: 'swap', video: p.video }) }
+              if (picker.kind === 'swap') { setPicker(null); setConfirm({ kind: 'swap', ...p }) }
               else onPicked(p)
             }}
             onClose={() => setPicker(null)}

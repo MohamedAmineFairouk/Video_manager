@@ -88,6 +88,12 @@ public class NewVideoImportService {
 
     private record Probe(Long durationMs) {}
 
+    /** Rattache le fichier copié (nom interne, durée) à une fiche, nouvelle ou existante. */
+    @FunctionalInterface
+    interface Registrar {
+        Video register(String fileName, Long durationMs);
+    }
+
     private final VideoRepository videoRepository;
     private final FileObfuscationService obfuscation;
     private final ThumbnailStorageService thumbnails;
@@ -95,6 +101,7 @@ public class NewVideoImportService {
     private final Path videosDir;
 
     private final Map<String, Probe> probeCache = new ConcurrentHashMap<>();
+    private final Set<String> reserved = ConcurrentHashMap.newKeySet(); // prises par un remplacement de fichier
     private final Semaphore previewSlots = new Semaphore(2);
     private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "new-videos-import");
@@ -255,16 +262,51 @@ public class NewVideoImportService {
     }
 
     private Set<String> busyNames() {
-        Set<String> names = new HashSet<>();
+        Set<String> names = new HashSet<>(reserved);
         Batch b = batch;
         if (b != null) for (Item i : b.items) if (!i.finished()) names.add(i.name);
         return names;
     }
 
+    /** Réserve une vidéo du dossier pour remplacer le fichier d'une vidéo existante. */
+    synchronized Item reserve(String name) {
+        Path p = name == null ? null : resolve(name);
+        if (p == null || busyNames().contains(name)) {
+            throw new IllegalArgumentException("Cette nouvelle vidéo n'est plus disponible : actualise la liste.");
+        }
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class);
+            String problem = problemOf(p, attrs);
+            if (problem != null) throw new IllegalArgumentException(problem + " : « " + name + " »");
+            reserved.add(name);
+            return new Item(name, attrs.size());
+        } catch (IOException e) {
+            throw new IllegalArgumentException("Lecture de « " + name + " » impossible");
+        }
+    }
+
+    /** Charge une vidéo réservée : mêmes vérifications qu'un chargement, mais la fiche est celle de {@code registrar}. */
+    void importReserved(Item item, Registrar registrar) throws Exception {
+        try {
+            importOne(item, registrar);
+        } finally {
+            reserved.remove(item.name);
+        }
+    }
+
+    private Video createVideo(String fileName, Long durationMs) {
+        Video video = new Video();
+        video.setTitle(nextTitle());
+        video.setFileName(fileName);
+        video.setDurationMs(durationMs);
+        video.setCreatedAt(LocalDateTime.now());
+        return videoRepository.save(video);
+    }
+
     private void run(Item item) {
         item.status = "running";
         try {
-            importOne(item);
+            importOne(item, this::createVideo);
             item.progress = 1;
             item.status = "done";
             log.warn("[NEW] Vidéo {} chargée ({}) depuis « {} »", item.videoId, item.title, item.name);
@@ -275,7 +317,7 @@ public class NewVideoImportService {
         }
     }
 
-    private void importOne(Item item) throws Exception {
+    private void importOne(Item item, Registrar registrar) throws Exception {
         Path source = resolve(item.name);
         if (source == null) throw new IOException("fichier introuvable dans le dossier");
         BasicFileAttributes before = Files.readAttributes(source, BasicFileAttributes.class);
@@ -320,12 +362,7 @@ public class NewVideoImportService {
             finalThumb = thumbnails.getThumbPath(fileName);
             Files.write(finalThumb, obfuscation.transform(Files.readAllBytes(thumb)));
 
-            Video video = new Video();
-            video.setTitle(nextTitle());
-            video.setFileName(fileName);
-            video.setDurationMs(duration);
-            video.setCreatedAt(LocalDateTime.now());
-            video = videoRepository.save(video);
+            Video video = registrar.register(fileName, duration);
             registered = true;
             item.videoId = video.getId();
             item.title = video.getTitle();

@@ -127,6 +127,7 @@ export default function ClipJobsTray() {
                   <button className="clip-tray-open" onClick={() => openVideo(job)}>▶ Ouvrir</button>
                 </div>
               )}
+              {job.warning && <span className="clip-tray-status">⚠ {job.warning}</span>}
               {job.status === 'error' && (
                 <span className="clip-tray-status err">Échec : {job.error}</span>
               )}

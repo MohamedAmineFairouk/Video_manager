@@ -84,6 +84,8 @@ public class VideoClipService {
         public volatile double progress = 0;      // 0..1
         public volatile Long newVideoId;
         public volatile String error;
+        public volatile String warning;
+        volatile NewVideoImportService.Item newFile; // remplacement par une nouvelle vidéo : porte l'avancement
 
         ClipJob(String id, Long sourceVideoId, String title, String kind) {
             this.id = id;
@@ -102,9 +104,11 @@ public class VideoClipService {
             map.put("kind", kind);
             map.put("createdAt", createdAt);
             map.put("status", status);
-            map.put("progress", progress);
+            NewVideoImportService.Item item = newFile;
+            map.put("progress", item != null && !finished() ? item.progress : progress);
             map.put("newVideoId", newVideoId);
             map.put("error", error);
+            map.put("warning", warning);
             return map;
         }
     }
@@ -115,6 +119,7 @@ public class VideoClipService {
     private final ThumbnailStorageService thumbnailStorageService;
     private final FileObfuscationService fileObfuscationService;
     private final TrashService trashService;
+    private final NewVideoImportService newVideoImportService;
     private final Path videosDir;
     private final int thumbWidth;
     private final TransactionTemplate transactionTemplate;
@@ -132,6 +137,7 @@ public class VideoClipService {
                             ThumbnailStorageService thumbnailStorageService,
                             FileObfuscationService fileObfuscationService,
                             TrashService trashService,
+                            NewVideoImportService newVideoImportService,
                             @Value("${app.videos.dir}") String videosDir,
                             @Value("${thumbnail.width:180}") int thumbWidth,
                             PlatformTransactionManager transactionManager) {
@@ -141,6 +147,7 @@ public class VideoClipService {
         this.thumbnailStorageService = thumbnailStorageService;
         this.fileObfuscationService = fileObfuscationService;
         this.trashService = trashService;
+        this.newVideoImportService = newVideoImportService;
         this.videosDir = Paths.get(videosDir);
         this.thumbWidth = thumbWidth;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
@@ -234,6 +241,23 @@ public class VideoClipService {
         jobs.put(job.id, job);
         executor.submit(() -> runSwap(job, targetId, fromId));
         return job;
+    }
+
+    /** Remplace le fichier de la vidéo {@code targetId} par une vidéo du dossier « new_videos ». */
+    public ClipJob startNewFileSwap(Long targetId, String newVideoName) {
+        Video target = requireVideoWithFile(targetId);
+        requireNotExported(target);
+        ClipJob job = new ClipJob(UUID.randomUUID().toString(), targetId, target.getTitle(), "swap");
+        job.newFile = newVideoImportService.reserve(newVideoName);
+        jobs.put(job.id, job);
+        executor.submit(() -> runNewFileSwap(job, targetId));
+        return job;
+    }
+
+    private static void requireNotExported(Video v) {
+        if (Boolean.TRUE.equals(v.getExported())) {
+            throw new IllegalArgumentException("« " + v.getTitle() + " » est exportée : récupère-la d'abord");
+        }
     }
 
     private ClipJob submitMontage(Montage m) {
@@ -470,6 +494,44 @@ public class VideoClipService {
         } finally {
             job.finishedAt = System.currentTimeMillis();
             deleteQuietly(newFile);
+        }
+    }
+
+    private void runNewFileSwap(ClipJob job, Long targetId) {
+        job.status = "running";
+        NewVideoImportService.Item item = job.newFile;
+        try {
+            newVideoImportService.importReserved(item, (fileName, durationMs) -> {
+                String[] previous = new String[1];
+                Video saved = transactionTemplate.execute(status -> {
+                    Video target = videoRepository.findById(targetId)
+                            .orElseThrow(() -> new IllegalArgumentException("la vidéo à remplacer n'existe plus"));
+                    requireNotExported(target); // elle a pu être exportée pendant la copie
+                    previous[0] = target.getFileName();
+                    target.setFileName(fileName);
+                    target.setDurationMs(durationMs);
+                    videoAnchorRepository.deleteByVideoId(targetId); // ancres de l'ancien contenu
+                    return videoRepository.save(target);
+                });
+                // La fiche pointe sur le nouveau fichier : les anciens partent à la corbeille.
+                trashService.moveToTrash(thumbnailStorageService.getStoryboardPath(targetId), targetId, "Storyboard remplacé");
+                if (previous[0] != null) {
+                    trashService.moveToTrash(thumbnailStorageService.getThumbPath(previous[0]), targetId, "Miniature remplacée");
+                    trashService.moveToTrash(videosDir.resolve(previous[0]).toAbsolutePath(), targetId, "Fichier vidéo remplacé");
+                }
+                return saved;
+            });
+            job.warning = item.warning;
+            job.newVideoId = targetId;
+            job.progress = 1;
+            job.status = "done";
+            log.warn("[CLIP] Fichier de la vidéo {} remplacé par la nouvelle vidéo « {} »", targetId, item.name);
+        } catch (Throwable e) {
+            log.error("[CLIP] Vidéo {} non remplacée par « {} » (original conservé) : {}", targetId, item.name, e.getMessage());
+            job.error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            job.status = "error";
+        } finally {
+            job.finishedAt = System.currentTimeMillis();
         }
     }
 

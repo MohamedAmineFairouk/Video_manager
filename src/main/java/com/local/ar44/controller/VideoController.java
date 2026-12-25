@@ -160,13 +160,15 @@ public class VideoController {
             long streamStartNanos = System.nanoTime();
             long totalToSend = rangeEnd - rangeStart + 1;
             long pos = rangeStart;
-            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(videoPath.toFile(), "r")) {
-                raf.seek(rangeStart);
+            // Ouvert par NIO (et non RandomAccessFile) : sous Windows, le fichier peut alors être
+            // déplacé à la corbeille même pendant une lecture (remplacement, suppression).
+            try (java.nio.channels.SeekableByteChannel channel = Files.newByteChannel(videoPath);
+                 java.io.InputStream in = java.nio.channels.Channels.newInputStream(channel.position(rangeStart))) {
                 byte[] buffer = new byte[64 * 1024];
                 long remaining = totalToSend;
                 while (remaining > 0) {
                     int toRead = (int) Math.min(buffer.length, remaining);
-                    int read = raf.read(buffer, 0, toRead);
+                    int read = in.read(buffer, 0, toRead);
                     if (read == -1) {
                         log.warn("[STREAM #{}] EOF disque inattendu à pos={} (reçu {} / attendu {} octets)",
                                 reqId, pos, pos - rangeStart, totalToSend);
@@ -285,7 +287,7 @@ public class VideoController {
         return creatorService.findAll().stream()
                 .map(Creator::getName)
                 .filter(n -> n != null && !n.isBlank())
-                .sorted()
+                .sorted(String.CASE_INSENSITIVE_ORDER)
                 .toList();
     }
 

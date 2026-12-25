@@ -24,7 +24,7 @@ export default function CreatorTiles({ values, onChange, items, counts, extraOpt
     const q = query.trim().toLowerCase()
     const list = items
       .map((c) => ({ value: c, label: c, count: counts.get(c) || 0 }))
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
+      .sort((a, b) => a.label.localeCompare(b.label, 'fr', { sensitivity: 'base' }))
     return q ? list.filter((o) => o.label.toLowerCase().includes(q)) : [...list, ...extraOptions]
   }, [items, counts, extraOptions, query])
 

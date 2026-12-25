@@ -338,6 +338,11 @@
 }
 .mt-picker-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 14px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
 .mt-picker-header h3 { margin: 0; font-size: 16px; color: rgb(var(--c-text-max)); }
+.mt-picker-tabs { display: flex; gap: 8px; margin: 12px 16px 0; }
+.mt-picker-tabs button { flex: 1; padding: 9px 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.1); background: rgb(var(--c-surf-3) / 0.3); color: rgb(var(--c-text-2)); font-size: 13px; font-weight: 700; cursor: pointer; }
+.mt-picker-tabs button.active { border-color: rgb(var(--c-a) / 0.7); background: rgb(var(--c-a) / 0.18); color: rgb(var(--c-text-max)); }
+.mt-picker-item:disabled { opacity: 0.5; cursor: not-allowed; }
+.mt-picker-item:disabled .mt-picker-go { opacity: 1; }
 .mt-picker-search { display: flex; align-items: center; gap: 8px; margin: 12px 16px 6px; padding: 9px 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgb(var(--c-surf-3) / 0.4); }
 .mt-picker-search:focus-within { border-color: rgb(var(--c-a) / 0.8); box-shadow: 0 0 0 3px rgb(var(--c-a) / 0.25); }
 .mt-picker-search input { flex: 1; border: none; outline: none; background: transparent; color: rgb(var(--c-text)); font-size: 14px; }

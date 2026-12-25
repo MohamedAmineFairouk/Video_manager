@@ -422,7 +422,7 @@ export default function VideoPlayerModal() {
     const trimmed = name.trim()
     if (!trimmed) return
     const res = await api.post(`/videos/creators?name=${encodeURIComponent(trimmed)}`)
-    setAllCreators((prev) => [...prev, res].sort())
+    setAllCreators((prev) => [...prev, res].sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' })))
     addCreatorByName(res)
     toast.success('Créateur ajouté', { icon: '👤', detail: res })
   }

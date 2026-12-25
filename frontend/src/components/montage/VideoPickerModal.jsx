@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, thumbnailUrl, storyboardUrl } from '../../api/client'
 import { formatDuration, levelToFilledStars, STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../../utils'
 import { formatTime, parseTime } from './time'
+import { previewUrl } from '../NewVideosModal'
+import { formatBytes } from '../StorageSection'
 
 const MIN_RANGE = 0.5
 const MAX_RESULTS = 80
@@ -142,18 +144,34 @@ function RangeStep({ video, actions, onBack, onPick }) {
 /**
  * Choix d'une vidéo de la bibliothèque. mode 'range' : on choisit ensuite un passage et une
  * action (actions = [{ id, label, primary }]) ; mode 'video' : la vidéo choisie est renvoyée
- * directement.
+ * directement. Avec newVideos, un onglet propose aussi celles du dossier « Nouvelles vidéos »
+ * (renvoyées sous la forme { newFile }).
  */
-export default function VideoPickerModal({ title, mode = 'range', excludeId, actions = [], onPick, onClose }) {
+export default function VideoPickerModal({ title, mode = 'range', excludeId, actions = [], newVideos = false, onPick, onClose }) {
   const [library, setLibrary] = useState(null)
   const [query, setQuery] = useState('')
   const [chosen, setChosen] = useState(null)
+  const [tab, setTab] = useState('library') // library | new
+  const [folder, setFolder] = useState(null)
+  const [folderError, setFolderError] = useState('')
   const inputRef = useRef(null)
 
   useEffect(() => {
     loadLibrary().then(setLibrary).catch(() => setLibrary([]))
     inputRef.current?.focus()
   }, [])
+
+  const loadFolder = useCallback(() => {
+    setFolderError('')
+    api.get('/new-videos').then(setFolder).catch((e) => setFolderError(e.message || 'Lecture du dossier impossible'))
+  }, [])
+  useEffect(() => { if (newVideos) loadFolder() }, [newVideos, loadFolder])
+
+  const newFiles = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return (folder?.files || []).filter((f) => !q || f.name.toLowerCase().includes(q))
+  }, [folder, query])
+  const readyCount = (folder?.files || []).filter((f) => !f.problem).length
 
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); onClose() } }
@@ -186,10 +204,44 @@ export default function VideoPickerModal({ title, mode = 'range', excludeId, act
           <RangeStep video={chosen} actions={actions} onBack={() => setChosen(null)} onPick={onPick} />
         ) : (
           <>
+            {newVideos && (
+              <div className="mt-picker-tabs">
+                <button type="button" className={tab === 'library' ? 'active' : ''} onClick={() => setTab('library')}>📚 Bibliothèque</button>
+                <button type="button" className={tab === 'new' ? 'active' : ''} onClick={() => { setTab('new'); loadFolder() }}>
+                  📥 Nouvelles vidéos{readyCount > 0 && <span className="nv-badge">{readyCount}</span>}
+                </button>
+              </div>
+            )}
             <div className="mt-picker-search">
               <span>🔍</span>
-              <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Titre, créateur ou tag…" />
+              <input ref={inputRef} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tab === 'new' ? 'Nom du fichier…' : 'Titre, créateur ou tag…'} />
             </div>
+            {tab === 'new' ? (
+              <div className="mt-picker-list">
+                {folderError && <div className="mt-empty">{folderError}</div>}
+                {!folder && !folderError && <div className="mt-empty">Lecture du dossier…</div>}
+                {folder && newFiles.length === 0 && (
+                  <div className="mt-empty">
+                    {folder.files.length ? 'Aucune vidéo trouvée.' : <>Dépose ta vidéo dans <code>{folder.dir}</code> puis reclique sur « Nouvelles vidéos ».</>}
+                  </div>
+                )}
+                {newFiles.map((f) => (
+                  <button key={f.name} type="button" className="mt-picker-item" disabled={!!f.problem} title={f.name} onClick={() => onPick({ newFile: f })}>
+                    <span className="mt-picker-thumb">
+                      {f.problem
+                        ? <img alt="" />
+                        : <img src={previewUrl(f)} alt="" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = 'hidden' }} />}
+                      {formatDuration(f.durationMs) && <span>{formatDuration(f.durationMs)}</span>}
+                    </span>
+                    <span className="mt-picker-info">
+                      <span className="mt-picker-title">{f.name}</span>
+                      <span className="mt-picker-meta">{formatBytes(f.size)} · {new Date(f.modifiedAt).toLocaleDateString('fr-FR')}</span>
+                    </span>
+                    <span className="mt-picker-go">{f.problem || 'Choisir'}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (
             <div className="mt-picker-list">
               {!library && <div className="mt-empty">Chargement de la bibliothèque…</div>}
               {library && results.length === 0 && <div className="mt-empty">Aucune vidéo trouvée.</div>}
@@ -211,6 +263,7 @@ export default function VideoPickerModal({ title, mode = 'range', excludeId, act
                 </button>
               ))}
             </div>
+            )}
           </>
         )}
       </div>

@@ -80,6 +80,16 @@ public class VideoClipController {
         }
     }
 
+    // Même chose avec une vidéo du dossier new_videos. Corps : { "name": "fichier.mp4" }
+    @PostMapping("/{id}/replace-file/new")
+    public ResponseEntity<?> replaceFileWithNew(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        try {
+            return ResponseEntity.ok(videoClipService.startNewFileSwap(id, body.get("name")).toMap());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     @GetMapping("/clip-jobs")
     public List<Map<String, Object>> listJobs() {
         return videoClipService.listJobs().stream().map(VideoClipService.ClipJob::toMap).toList();

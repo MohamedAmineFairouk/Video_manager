@@ -7,7 +7,7 @@ import { formatBytes } from './StorageSection'
 import { requestClipNotificationPermission } from './ClipJobsTray'
 import { isRunning, startNewVideosImport, useNewVideosJob } from '../newVideosJob'
 
-const previewUrl = (f) => `/api/new-videos/preview?name=${encodeURIComponent(f.name)}&v=${f.modifiedAt}`
+export const previewUrl = (f) => `/api/new-videos/preview?name=${encodeURIComponent(f.name)}&v=${f.modifiedAt}`
 const plural = (n) => (n > 1 ? 's' : '')
 
 function JobItem({ item }) {
