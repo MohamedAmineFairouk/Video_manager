@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import Sidebar from '../components/Sidebar'
 import PageHeader from '../components/PageHeader'
 import BarChart from '../components/BarChart'
+import VideoProgressChart from '../components/VideoProgressChart'
 import PinInput from '../components/PinInput'
 import { api } from '../api/client'
 import { formatClock } from '../utils'
@@ -83,6 +84,13 @@ export default function StatsPage() {
               <StatCard label="Durée moyenne / vue" value={formatClock(stats.averageWatchSeconds ?? 0)} />
               <StatCard label="Vues aujourd'hui" value={stats.todayVideoViews ?? 0} />
               <StatCard label="Connexions aujourd'hui" value={stats.todayAppAccesses ?? 0} />
+            </div>
+
+            <div className="stats-section">
+              <h2 className="stats-section-title">📈 Progression du nombre de vidéos</h2>
+              <div className="stats-chart-card">
+                <VideoProgressChart data={stats.videoProgress} />
+              </div>
             </div>
 
             <div className="stats-section">

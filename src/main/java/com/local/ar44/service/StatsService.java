@@ -62,6 +62,48 @@ public class StatsService {
         return row;
     }
 
+    /**
+     * Nombre de vidéos à la fin de chaque jour, depuis la première ajoutée : total, sur le PC, exportées
+     * (cloud ou autre disque). Reconstruit depuis les fiches actuelles : une vidéo supprimée ou réintégrée
+     * ne laisse pas de trace. Une vidéo sans date d'ajout compte dès le premier jour.
+     */
+    private List<Map<String, Object>> videoProgress(LocalDate today) {
+        List<Object[]> rows = videoRepository.findProgressRows();
+        LocalDate first = rows.stream()
+                .filter(r -> r[0] != null)
+                .map(r -> ((LocalDateTime) r[0]).toLocalDate())
+                .min(Comparator.naturalOrder()).orElse(today);
+        if (rows.isEmpty() || first.isAfter(today)) return List.of();
+
+        Map<LocalDate, Integer> added = new HashMap<>();
+        Map<LocalDate, Integer> shipped = new HashMap<>();
+        for (Object[] r : rows) {
+            LocalDate addedOn = r[0] == null ? first : ((LocalDateTime) r[0]).toLocalDate();
+            if (addedOn.isAfter(today)) addedOn = today;
+            added.merge(addedOn, 1, Integer::sum);
+            if (Boolean.TRUE.equals(r[1])) {
+                LocalDate shippedOn = r[2] == null ? addedOn : ((LocalDateTime) r[2]).toLocalDate();
+                if (shippedOn.isBefore(addedOn)) shippedOn = addedOn;
+                if (shippedOn.isAfter(today)) shippedOn = today;
+                shipped.merge(shippedOn, 1, Integer::sum);
+            }
+        }
+
+        List<Map<String, Object>> out = new ArrayList<>();
+        int total = 0, exported = 0;
+        for (LocalDate d = first; !d.isAfter(today); d = d.plusDays(1)) {
+            total += added.getOrDefault(d, 0);
+            exported += shipped.getOrDefault(d, 0);
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("date", d.toString());
+            row.put("total", total);
+            row.put("local", total - exported);
+            row.put("exported", exported);
+            out.add(row);
+        }
+        return out;
+    }
+
     public Map<String, Object> getOverview() {
         List<AppAccessLog> accesses = appAccessLogRepository.findAll();
         List<VideoWatchLog> watches = videoWatchLogRepository.findAll();
@@ -183,6 +225,7 @@ public class StatsService {
         out.put("totalWatchSeconds", totalWatchSeconds);
         out.put("averageWatchSeconds", averageWatchSeconds);
 
+        out.put("videoProgress", videoProgress(today));
         out.put("connectionsByDay", connectionsByDay);
         out.put("connectionsByWeek", connectionsByWeek);
         out.put("connectionsByMonth", connectionsByMonth);
