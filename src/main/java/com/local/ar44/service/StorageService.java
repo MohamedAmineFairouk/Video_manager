@@ -429,9 +429,28 @@ public class StorageService {
         return j;
     }
 
+    /**
+     * Télécharge des vidéos du cloud pour une lecture en cours (player négatif, voir TempDownload), dans l'ordre
+     * donné. null s'il n'y a rien à télécharger.
+     */
+    public synchronized StorageJob startPlayerDownload(Long player, List<Long> ids) {
+        Map<Long, Video> byId = new HashMap<>();
+        videoRepository.findAllById(ids).forEach(v -> byId.put(v.getId(), v));
+        List<Long> away = ids.stream().distinct().filter(id -> {
+            Video v = byId.get(id);
+            return v != null && Boolean.TRUE.equals(v.getExported()) && v.isInCloud();
+        }).toList();
+        StorageJob j = away.isEmpty() ? null : startReintegrate(away, player);
+        // Déjà là pour une playlist ou une autre lecture : celle-ci en a besoin aussi.
+        byId.keySet().stream().filter(id -> !away.contains(id) && tempDownloads.existsByVideoIdAndReleasedFalse(id))
+                .forEach(id -> hold(id, player));
+        return j;
+    }
+
     private void hold(Long videoId, Long playlistId) {
-        if (tempDownloads.existsByVideoIdAndPlaylistIdAndReleasedFalse(videoId, playlistId)) return;
-        TempDownload t = new TempDownload();
+        TempDownload t = tempDownloads.findByVideoIdAndPlaylistId(videoId, playlistId).orElseGet(TempDownload::new);
+        if (t.getId() != null && !t.isReleased()) return;
+        t.setReleased(false); // une lecture peut redemander une vidéo qu'elle avait libérée
         t.setVideoId(videoId);
         t.setPlaylistId(playlistId);
         t.setCreatedAt(LocalDateTime.now());
@@ -452,6 +471,7 @@ public class StorageService {
                 // Un fichier local disparu dont le cloud a une copie se récupère aussi.
                 .filter(v -> Boolean.TRUE.equals(v.getExported()) || (v.isInCloud() && !hasLocalFile(v))).toList();
         boolean onlyReturnFolder = ids == null || ids.isEmpty();
+        if (!onlyReturnFolder) candidates = candidates.stream().sorted(Comparator.comparingInt(v -> ids.indexOf(v.getId()))).toList();
         List<Map.Entry<Video, Path>> found = new ArrayList<>();
         long bytes = 0, fromCloud = 0;
         for (Video v : candidates) {
@@ -804,7 +824,7 @@ public class StorageService {
             j.current = v.getTitle();
             Path target = videosDir.resolve(v.getFileName());
             boolean fromCloud = e.getValue().toString().isEmpty();
-            // Playlist supprimée entre-temps : plus la peine.
+            // Playlist supprimée ou lecteur fermé entre-temps : plus la peine.
             if (playlistId != null && fromCloud && !tempDownloads.existsByVideoIdAndPlaylistIdAndReleasedFalse(v.getId(), playlistId)) {
                 j.done++;
                 continue;

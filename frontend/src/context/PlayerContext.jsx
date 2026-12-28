@@ -1,6 +1,11 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { useRecoveredTick } from '../storageJob'
+import { downloadForPlayer, isOnlyInCloud, useRecoveredTick, useStorageJob, watchStorageJob } from '../storageJob'
+import { toast } from '../toast'
+
+// Numéro de ce lecteur pour le serveur : négatif, pour ne pas le confondre avec une playlist.
+const PLAYER_ID = -1 - Math.floor(Math.random() * 2 ** 50)
+const NO_IDS = new Set()
 
 const PlayerContext = createContext(null)
 
@@ -18,20 +23,86 @@ export function PlayerProvider({ children }) {
   // la playlist (vidéo en cours en surbrillance) au lieu des seules vidéos à suivre.
   const [playlistInfo, setPlaylistInfo] = useState(null)
 
-  // Une vidéo de la file revient du cloud ou de l'autre disque : elle devient lisible sans rien rouvrir.
+  // Une vidéo de la file revient sur le PC (lisible sans rien rouvrir) ou en repart.
   const recoveredTick = useRecoveredTick()
   const queueRef = useRef(queue)
   queueRef.current = queue
   useEffect(() => {
-    if (!queueRef.current.some((v) => v.exported)) return
+    if (!queueRef.current.some((v) => v.exported || v.temporary)) return
     api.get('/videos').then((all) => {
       const byId = new Map(all.map((v) => [v.id, v]))
       setQueue((prev) => prev.map((v) => {
         const fresh = byId.get(v.id)
-        return v.exported && fresh && !fresh.exported ? { ...v, exported: false, cloud: fresh.cloud, temporary: fresh.temporary } : v
+        return fresh && (fresh.exported !== v.exported || fresh.temporary !== v.temporary)
+          ? { ...v, exported: fresh.exported, cloud: fresh.cloud, temporary: fresh.temporary } : v
       }))
     }).catch(() => {})
   }, [recoveredTick])
+
+  // Vidéos du cloud mises en file par l'utilisateur : téléchargées tout de suite, et retirées du PC quand
+  // le lecteur se ferme ou quand elles quittent la liste.
+  const { job } = useStorageJob()
+  const [waitingIds, setWaitingIds] = useState(NO_IDS) // demandées, téléchargement pas encore lancé
+  const [loadingIds, setLoadingIds] = useState(NO_IDS)
+  const [retry, setRetry] = useState(0)
+  const sendingRef = useRef(false)
+  const usedRef = useRef(false) // le serveur retient des vidéos pour ce lecteur
+
+  const requestDownload = useCallback((videos) => {
+    const ids = videos.filter((v) => isOnlyInCloud(v) || v.temporary).map((v) => v.id)
+    if (ids.length) setWaitingIds((prev) => new Set([...prev, ...ids]))
+  }, [])
+
+  useEffect(() => {
+    if (!isOpen || job || sendingRef.current || !waitingIds.size) return
+    // Dans l'ordre de lecture ; celles retirées de la file entre-temps ne sont plus demandées.
+    const ids = [...queue.slice(Math.max(0, index)), ...queue.slice(0, Math.max(0, index))].map((v) => v.id).filter((id) => waitingIds.has(id))
+    if (!ids.length) { setWaitingIds(NO_IDS); return }
+    let again
+    const sent = () => setWaitingIds((prev) => new Set([...prev].filter((id) => !ids.includes(id))))
+    sendingRef.current = true
+    usedRef.current = true
+    downloadForPlayer(PLAYER_ID, ids)
+      .then(() => { setLoadingIds(new Set(ids)); sent() })
+      .catch((e) => {
+        if (e.status === 409) { again = true; return } // une autre opération est en cours : on attend
+        sent()
+        toast.error('Téléchargement impossible', { icon: '☁️', detail: e.message })
+      })
+      .finally(() => {
+        sendingRef.current = false
+        setTimeout(() => setRetry((n) => n + 1), again ? 3000 : 0)
+      })
+  }, [isOpen, job, waitingIds, queue, index, retry])
+
+  useEffect(() => { if (!job) setLoadingIds(NO_IDS) }, [job])
+
+  // Donne signe de vie au serveur avec la liste actuelle ; sans nouvelles, il retire les vidéos du PC.
+  const queueIds = queue.map((v) => v.id).join()
+  useEffect(() => {
+    if (!isOpen) return
+    const alive = () => {
+      if (!usedRef.current || sendingRef.current) return
+      api.post(`/player/${PLAYER_ID}/alive`, { ids: queueRef.current.map((v) => v.id) }).then(watchStorageJob).catch(() => {})
+    }
+    const soon = setTimeout(alive, 1500)
+    const timer = setInterval(alive, 60000)
+    return () => { clearTimeout(soon); clearInterval(timer) }
+  }, [isOpen, queueIds])
+
+  useEffect(() => {
+    if (isOpen) return
+    setWaitingIds(NO_IDS)
+    if (!usedRef.current) return
+    usedRef.current = false
+    api.post(`/player/${PLAYER_ID}/close`).then(watchStorageJob).catch(() => {})
+  }, [isOpen])
+
+  useEffect(() => {
+    const leave = () => { if (usedRef.current) navigator.sendBeacon(`/api/player/${PLAYER_ID}/close`) }
+    window.addEventListener('pagehide', leave)
+    return () => window.removeEventListener('pagehide', leave)
+  }, [])
 
   const openPlayer = useCallback((videos, startIndex, handlers = {}) => {
     setQueue(videos)
@@ -111,6 +182,7 @@ export function PlayerProvider({ children }) {
   // `addToQueue` et `playNext` acceptent une vidéo ou une liste de vidéos (ex. une playlist entière).
   const addToQueue = useCallback((videoOrList) => {
     const videos = Array.isArray(videoOrList) ? videoOrList : [videoOrList]
+    requestDownload(videos)
     if (!isOpen) { openMiniPlayer(videos); return }
     const addedIds = new Set(videos.map((v) => v.id))
     setQueue((prev) => {
@@ -127,10 +199,11 @@ export function PlayerProvider({ children }) {
       return [...base.slice(0, insertAt), ...added, ...base.slice(insertAt)]
     })
     markAsUser(videos)
-  }, [isOpen, openMiniPlayer, index, autoIds, markAsUser])
+  }, [isOpen, openMiniPlayer, index, autoIds, markAsUser, requestDownload])
 
   const playNext = useCallback((videoOrList) => {
     const list = Array.isArray(videoOrList) ? videoOrList : [videoOrList]
+    requestDownload(list)
     if (!isOpen) { openMiniPlayer(list); return }
     // La vidéo en cours n'est pas remise juste après elle-même.
     const videos = list.filter((v) => v.id !== queue[index]?.id)
@@ -143,7 +216,7 @@ export function PlayerProvider({ children }) {
       return [...withoutDuplicateAhead.slice(0, insertAt), ...videos, ...withoutDuplicateAhead.slice(insertAt)]
     })
     markAsUser(videos)
-  }, [queue, index, isOpen, openMiniPlayer, markAsUser])
+  }, [queue, index, isOpen, openMiniPlayer, markAsUser, requestDownload])
 
   // Retire l'élément à la position `at` de la file (jamais la vidéo en cours).
   const removeFromQueue = useCallback((at) => {
@@ -181,7 +254,7 @@ export function PlayerProvider({ children }) {
     <PlayerContext.Provider value={{
       queue, index, isOpen, minimized, setMinimized, playlistInfo,
       openPlayer, playFromList, closePlayer, goTo, addToQueue, playNext, removeFromQueue, moveInQueue,
-      applyVideoUpdate, applyVideoDeleted,
+      applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds,
     }}>
       {children}
     </PlayerContext.Provider>

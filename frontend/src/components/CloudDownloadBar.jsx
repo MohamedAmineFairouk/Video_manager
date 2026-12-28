@@ -47,7 +47,7 @@ export default function CloudDownloadBar({ videos, playlistId }) {
           <span className="cl-bar-icon">⏳</span>
           <div>
             <b>{temporary.length} vidéo{t} temporaire{t} sur le PC</b>
-            <span className="st-muted">Elle{t} partir{t ? 'ont' : 'a'} avec la playlist et rester{t ? 'ont' : 'a'} dans le cloud</span>
+            <span className="st-muted">Elle{t} partir{t ? 'ont' : 'a'} avec la playlist (ou à la fin de la lecture) et rester{t ? 'ont' : 'a'} dans le cloud</span>
           </div>
           <button type="button" className="btn-secondary st-btn" onClick={() => keepOnPc(temporary).catch((e) => toast.error(e.message || 'Opération impossible'))}>📌 Garder sur le PC</button>
         </div>

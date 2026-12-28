@@ -13,7 +13,7 @@ import MontageEditor from './montage/MontageEditor'
 import AudioLevelerControl from './AudioLevelerControl'
 import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
-import { queueDelayText, sendToCloudQueue } from '../storageJob'
+import { queueDelayText, sendToCloudQueue, useStorageJob } from '../storageJob'
 import ExportDialog from './ExportDialog'
 
 const VOLUME_STORAGE_KEY = 'ar44.player.volume'
@@ -65,7 +65,7 @@ function EditableEntityField({ icon, tooltip, items, editing, onToggleEdit, badg
 }
 
 export default function VideoPlayerModal() {
-  const { queue, index, isOpen, minimized, setMinimized, playlistInfo, closePlayer, goTo, removeFromQueue, moveInQueue, applyVideoUpdate, applyVideoDeleted } = usePlayer()
+  const { queue, index, isOpen, minimized, setMinimized, playlistInfo, closePlayer, goTo, removeFromQueue, moveInQueue, applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds } = usePlayer()
   const [dragFrom, setDragFrom] = useState(null)
   const [dragOver, setDragOver] = useState(null)
   const video = isOpen && index >= 0 ? queue[index] : null
@@ -94,6 +94,10 @@ export default function VideoPlayerModal() {
   currentIdRef.current = video?.id ?? null
   useEffect(() => { setReintegration(null); setRecoverPct(null) }, [video?.id])
   const isExported = !!video?.exported && reintegration !== 'done'
+  // Mise en file depuis le cloud : son téléchargement est déjà lancé (voir PlayerContext).
+  const { job: storageJob } = useStorageJob()
+  const isComing = (v) => !!v?.exported && (waitingIds.has(v.id) || loadingIds.has(v.id))
+  const comingPct = storageJob?.bytesTotal ? Math.min(100, Math.round((storageJob.bytesDone / storageJob.bytesTotal) * 100)) : 0
   const leveler = useAudioLeveler(videoRef, video ? `${video.id}-${isExported ? 'x' : 'ok'}` : null)
   // forPlaylist : seulement jusqu'à la suppression de la playlist en cours de lecture.
   const reintegrateNow = async (forPlaylist = false) => {
@@ -578,6 +582,7 @@ export default function VideoPlayerModal() {
                   <span>{v.viewCount || 0} vue{(v.viewCount || 0) > 1 ? 's' : ''}</span>
                   {v.favorite && <span className="up-next-fav" title="Favori">♥</span>}
                   {v.archived && <span title="Archivée">📦</span>}
+                  {v.exported && <span title={isComing(v) ? 'En téléchargement depuis le cloud' : 'Pas sur ce PC'}>{isComing(v) ? '⏳' : v.cloud ? '☁' : '📤'}</span>}
                 </div>
                 {v.tags?.length > 0 && (
                   <div className="up-next-meta up-next-tags-line" title={v.tags.join(', ')}>
@@ -614,7 +619,14 @@ export default function VideoPlayerModal() {
                 onMouseMove={isFullscreenActive ? onFullscreenMouseMove : undefined}
               >
               <div className="player-video-wrap">
-                {isExported && (
+                {isExported && isComing(video) && (
+                  <div className="exported-overlay">
+                    <div className="exported-overlay-icon">⏳</div>
+                    <b>{loadingIds.has(video.id) ? `Téléchargement… ${loadingIds.size > 1 ? `${storageJob?.done ?? 0}/${loadingIds.size} · ` : ''}${comingPct} %` : 'Téléchargement en attente…'}</b>
+                    <span>La lecture démarre dès que la vidéo est là. Elle quittera le PC à la fermeture du lecteur.</span>
+                  </div>
+                )}
+                {isExported && !isComing(video) && (
                   <div className="exported-overlay">
                     <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📤'}</div>
                     <b>{video.cloud ? 'Vidéo dans Google Drive' : 'Vidéo exportée sur un autre disque'}</b>

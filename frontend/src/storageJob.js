@@ -168,6 +168,18 @@ export function downloadForPlaylist(videos, playlistId) {
   return download(videos, `/playlists/${playlistId}/download`)
 }
 
+/** Pareil, mais seulement tant que ce lecteur est ouvert. Lève une erreur (status 409) si une autre opération est en cours. */
+export async function downloadForPlayer(player, ids) {
+  const started = await api.post(`/player/${player}/download`, { ids })
+  if (!started) return // déjà sur le PC
+  job = started
+  version += 1
+  publish()
+  watchStorageJob()
+  const n = started.total
+  toast.info(`${n} vidéo${n > 1 ? 's' : ''} en téléchargement`, { icon: '⏳', detail: `Retirée${n > 1 ? 's' : ''} du PC à la fermeture du lecteur` })
+}
+
 /** Des vidéos téléchargées pour une playlist restent finalement sur le PC. */
 export async function keepOnPc(videos) {
   await api.post('/storage/keep', { ids: videos.map((v) => v.id) })
