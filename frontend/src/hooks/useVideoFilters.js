@@ -2,6 +2,15 @@ import { useMemo, useState } from 'react'
 
 export const UNKNOWN_CREATOR = '__unknown__'
 
+// Où se trouve la vidéo. exported = plus sur ce PC ; cloud = copie à jour dans Google Drive.
+// Une vidéo présente aux deux endroits compte donc dans « cloud » et dans « pc ».
+const LOCATIONS = {
+  cloud: (v) => !!v.cloud,
+  pc: (v) => !v.exported,
+  'pc-only': (v) => !v.exported && !v.cloud,
+  'cloud-only': (v) => !!v.exported && !!v.cloud,
+}
+
 // Filtres partagés (bibliothèque, playlists) : tri, créateurs, tags, étoiles, favoris,
 // archivées et recherche texte. `onFilterChange` est appelé à chaque changement de filtre
 // (ex. revenir à la page 1). Le tri 'none' conserve l'ordre d'origine de la liste.
@@ -16,8 +25,7 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
   // 'hide' = masque les archivées, 'show' = affiche toutes (archivées incluses),
   // 'only' = n'affiche que les archivées. Le bouton 📦 fait défiler ces 3 états au clic.
   const [archivedFilter, setArchivedFilter] = useState(defaultArchived)
-  // Exportées = plus sur ce PC (cloud ou autre disque) ; une vidéo seulement copiée n'en fait pas partie.
-  const [exportedFilter, setExportedFilter] = useState('show')
+  const [locationFilter, setLocationFilter] = useState(null) // clé de LOCATIONS, null = partout
   const [search, setSearch] = useState('')
 
   const changed = (setter) => (value) => { setter(value); onFilterChange?.() }
@@ -39,7 +47,8 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     [unknownCreatorCount]
   )
 
-  const filtered = useMemo(() => {
+  // Tous les filtres sauf l'emplacement, pour compter ce que donnerait chacun de ses choix.
+  const beforeLocation = useMemo(() => {
     let list = videos
     if (creatorFilter.length > 0) {
       // UKWN = vidéo sans créateur
@@ -67,9 +76,6 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     if (archivedFilter === 'hide') list = list.filter((v) => !v.archived)
     else if (archivedFilter === 'only') list = list.filter((v) => v.archived)
 
-    if (exportedFilter === 'hide') list = list.filter((v) => !v.exported)
-    else if (exportedFilter === 'only') list = list.filter((v) => v.exported)
-
     const query = search.trim().toLowerCase()
     if (query) {
       list = list.filter((v) => {
@@ -96,20 +102,29 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
       default: break
     }
     return sorted
-  }, [videos, creatorFilter, creatorMatch, tagFilter, levelFilter, favoriteOnly, archivedFilter, exportedFilter, search, sort])
+  }, [videos, creatorFilter, creatorMatch, tagFilter, levelFilter, favoriteOnly, archivedFilter, search, sort])
+
+  const locationCounts = useMemo(
+    () => Object.fromEntries(Object.entries(LOCATIONS).map(([key, test]) => [key, beforeLocation.filter(test).length])),
+    [beforeLocation]
+  )
+  const filtered = useMemo(
+    () => (locationFilter ? beforeLocation.filter(LOCATIONS[locationFilter]) : beforeLocation),
+    [beforeLocation, locationFilter]
+  )
 
   // Vrai quand la liste affichée est exactement la liste d'origine (aucun filtre, tri d'origine).
   const isUnfiltered = sort === 'none' && creatorFilter.length === 0 && tagFilter.length === 0
-    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && exportedFilter === 'show' && !search.trim()
+    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && !locationFilter && !search.trim()
 
   // Nombre de filtres actifs (hors tri et recherche) et présence d'un réglage à réinitialiser.
   const activeCount = (creatorFilter.length > 0) + (tagFilter.length > 0) + !!levelFilter + favoriteOnly
-    + (archivedFilter !== defaultArchived) + (exportedFilter !== 'show')
+    + (archivedFilter !== defaultArchived) + !!locationFilter
   const canReset = activeCount > 0 || sort !== defaultSort
 
   const resetFilters = () => {
     setCreatorFilter([]); setCreatorMatch('any'); setTagFilter([]); setLevelFilter(null); setFavoriteOnly(false)
-    setArchivedFilter(defaultArchived); setExportedFilter('show'); setSort(defaultSort); onFilterChange?.()
+    setArchivedFilter(defaultArchived); setLocationFilter(null); setSort(defaultSort); onFilterChange?.()
   }
 
   const toggleTagFilter = (tag) => {
@@ -122,11 +137,6 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     onFilterChange?.()
   }
 
-  const cycleExportedFilter = () => {
-    setExportedFilter((prev) => (prev === 'show' ? 'only' : prev === 'only' ? 'hide' : 'show'))
-    onFilterChange?.()
-  }
-
   return {
     videos, filtered, isUnfiltered, activeCount, canReset, creatorCounts, creatorExtraOptions,
     sort, setSort,
@@ -136,7 +146,7 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
     levelFilter, setLevelFilter: changed(setLevelFilter),
     favoriteOnly, setFavoriteOnly: changed(setFavoriteOnly),
     archivedFilter, cycleArchivedFilter,
-    exportedFilter, cycleExportedFilter,
+    locationFilter, setLocationFilter: changed(setLocationFilter), locationCounts,
     search, setSearch: changed(setSearch),
     resetFilters,
   }

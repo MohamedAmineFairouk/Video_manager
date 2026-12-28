@@ -21,12 +21,12 @@ const ARCHIVED_TITLES = {
   only: 'Seulement les vidéos archivées (cliquer pour les masquer à nouveau)',
 }
 
-const EXPORTED_LABELS = { show: 'Incluses', only: 'Seules', hide: 'Masquées' }
-const EXPORTED_TITLES = {
-  show: 'Vidéos exportées incluses (cliquer pour n’afficher que celles qui ne sont plus sur le PC)',
-  only: 'Seulement les vidéos exportées, celles qui ne sont plus sur le PC (cliquer pour les masquer)',
-  hide: 'Vidéos exportées masquées (cliquer pour tout afficher)',
-}
+const LOCATIONS = [
+  { id: 'cloud', icon: '☁️', label: 'Dans le cloud', title: 'vidéos qui ont une copie dans Google Drive, qu’elles soient aussi sur le PC ou non' },
+  { id: 'pc', icon: '💻', label: 'Sur le PC', title: 'vidéos présentes sur le PC, copiées dans le cloud ou non' },
+  { id: 'pc-only', icon: '🔒', label: 'PC seulement', title: 'vidéos sur le PC sans copie dans le cloud' },
+  { id: 'cloud-only', icon: '📥', label: 'Cloud seulement', title: 'vidéos à récupérer du cloud pour les lire : elles ne sont plus sur le PC' },
+]
 
 function countByStars(videos) {
   const counts = [0, 0, 0, 0, 0]
@@ -64,7 +64,7 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
     videos, filtered, activeCount, canReset,
     sort, setSort, creatorFilter, setCreatorFilter, creatorMatch, setCreatorMatch, creatorCounts, creatorExtraOptions,
     tagFilter, toggleTagFilter, levelFilter, setLevelFilter, favoriteOnly, setFavoriteOnly,
-    archivedFilter, cycleArchivedFilter, exportedFilter, cycleExportedFilter, resetFilters,
+    archivedFilter, cycleArchivedFilter, locationFilter, setLocationFilter, locationCounts, resetFilters,
   } = filters
   const [resetTurns, setResetTurns] = useState(0)
 
@@ -156,6 +156,29 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
       </div>
 
       <div className="fp-section">
+        <span className="fp-section-title">Emplacement</span>
+        <div className="fp-places">
+          {LOCATIONS.map((l) => {
+            const active = locationFilter === l.id
+            return (
+              <button
+                key={l.id}
+                type="button"
+                className={`fp-place ${active ? 'active' : ''}`}
+                aria-pressed={active}
+                aria-label={`${l.label} : ${locationCounts[l.id]}`}
+                title={active ? `${l.label} (cliquer pour retirer ce filtre)` : `${l.label} : ${l.title}`}
+                onClick={() => setLocationFilter(active ? null : l.id)}
+              >
+                <span aria-hidden="true">{l.icon}</span>
+                <b>{locationCounts[l.id]}</b>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="fp-section">
         <span className="fp-section-title">Créateurs</span>
         <CreatorTiles
           values={creatorFilter}
@@ -199,16 +222,6 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
             <span key={archivedFilter} className="fp-toggle-state">{ARCHIVED_LABELS[archivedFilter]}</span>
           </button>
         )}
-        <button
-          type="button"
-          className={`fp-toggle ${exportedFilter !== 'show' ? 'active' : ''}`}
-          title={EXPORTED_TITLES[exportedFilter]}
-          onClick={cycleExportedFilter}
-        >
-          <span className="fp-toggle-icon">☁️</span>
-          <span className="fp-toggle-label">Exportées</span>
-          <span key={exportedFilter} className="fp-toggle-state">{EXPORTED_LABELS[exportedFilter]}</span>
-        </button>
       </div>
     </div>
   )

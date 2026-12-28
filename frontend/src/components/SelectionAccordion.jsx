@@ -4,6 +4,7 @@ import { api } from '../api/client'
 import { useRouter } from '../router'
 import { toast } from '../toast'
 import { ExportSelectionDialog } from './ExportDialog'
+import SelectionSize from './SelectionSize'
 
 // Accordéon "Sélection" de la sidebar : tout sélectionner / annuler sur les vidéos affichées,
 // export et création d'une playlist à partir de la sélection (`videos` : toutes les vidéos de la page).
@@ -35,7 +36,7 @@ export default function SelectionAccordion({ videos, selected, setSelected, visi
 
   return (
     <details className="accordion">
-      <summary>Sélection {selected.size > 0 ? `(${selected.size})` : ''}</summary>
+      <summary>Sélection {selected.size > 0 ? `(${selected.size})` : ''}{selected.size > 0 && <SelectionSize videos={videos} selected={selected} />}</summary>
       <div className="accordion-body">
         <div className="compact-grid">
           <button className="btn-secondary" style={{ fontSize: 12, padding: '6px 8px', marginTop: 0 }}

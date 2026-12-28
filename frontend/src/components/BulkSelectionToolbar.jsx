@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AddToPlaylistPopover from './AddToPlaylistPopover'
 import { ExportSelectionDialog } from './ExportDialog'
+import SelectionSize from './SelectionSize'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { toast } from '../toast'
@@ -44,7 +45,7 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
 
   return (
     <div className="bulk-toolbar">
-      <span className="bulk-toolbar-count">{selected.size} vidéo{selected.size > 1 ? 's' : ''} sélectionnée{selected.size > 1 ? 's' : ''}</span>
+      <span className="bulk-toolbar-count">{selected.size} vidéo{selected.size > 1 ? 's' : ''} sélectionnée{selected.size > 1 ? 's' : ''}<SelectionSize videos={videos} selected={selected} /></span>
       {children}
       <button type="button" className="bulk-toolbar-btn" title="Lire juste après la vidéo en cours" onClick={playSelectionNext}>⏭ Suivant</button>
       <button type="button" className="bulk-toolbar-btn" onClick={addSelectionToQueue}>📥 File d'attente</button>
