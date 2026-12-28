@@ -1,13 +1,19 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
-import { isOnlyInCloud, recoverVideos, useStorageJob } from '../storageJob'
+import { downloadForPlaylist, isOnlyInCloud, keepOnPc, useStorageJob } from '../storageJob'
+import { toast } from '../toast'
+import { formatSpeed } from './CloudQueue'
 import { formatBytes } from './StorageSection'
 
-/** Bandeau « N vidéos de cette liste sont dans le cloud » : les télécharger toutes d'un coup. */
-export default function CloudDownloadBar({ videos }) {
-  const { job } = useStorageJob()
+/**
+ * Bandeau « N vidéos de cette playlist sont dans le cloud » : les télécharger toutes d'un coup. Elles quittent
+ * le PC quand la playlist est supprimée, sauf si on choisit de les garder.
+ */
+export default function CloudDownloadBar({ videos, playlistId }) {
+  const { job, queue } = useStorageJob()
   const [sizes, setSizes] = useState({})
   const targets = useMemo(() => videos.filter(isOnlyInCloud), [videos])
+  const temporary = useMemo(() => videos.filter((v) => v.temporary && !v.exported), [videos])
   const downloading = job?.kind === 'reintegrate'
 
   useEffect(() => {
@@ -15,22 +21,37 @@ export default function CloudDownloadBar({ videos }) {
     api.get('/cloud/videos').then((l) => setSizes(Object.fromEntries(l.map((v) => [v.id, v.size])))).catch(() => {})
   }, [targets.length])
 
-  if (!targets.length) return null
   const bytes = targets.reduce((a, v) => a + (sizes[v.id] || 0), 0)
   const pct = downloading && job.bytesTotal ? Math.min(100, (job.bytesDone / job.bytesTotal) * 100) : 0
   const s = targets.length > 1 ? 's' : ''
+  const t = temporary.length > 1 ? 's' : ''
+  const speed = queue?.speed.down
   return (
-    <div className="cl-bar">
-      <span className="cl-bar-icon">☁️</span>
-      <div>
-        <b>{downloading ? `Téléchargement ${job.done}/${job.total}` : `${targets.length} vidéo${s} dans le cloud`}</b>
-        {downloading
-          ? <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>
-          : <span className="st-muted">{bytes > 0 && `${formatBytes(bytes)} · `}à télécharger pour pouvoir {targets.length > 1 ? 'les' : 'la'} lire</span>}
-      </div>
-      {downloading
-        ? <span className="st-muted">{formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</span>
-        : <button type="button" className="btn st-btn" disabled={!!job} title={job ? 'Une autre opération est en cours' : undefined} onClick={() => recoverVideos(targets)}>📥 Tout télécharger</button>}
-    </div>
+    <>
+      {targets.length > 0 && (
+        <div className="cl-bar">
+          <span className="cl-bar-icon">☁️</span>
+          <div>
+            <b>{downloading ? `Téléchargement ${job.done}/${job.total}` : `${targets.length} vidéo${s} dans le cloud`}</b>
+            {downloading
+              ? <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>
+              : <span className="st-muted">{bytes > 0 && `${formatBytes(bytes)} · `}téléchargée{s} pour cette playlist, puis retirée{s} du PC quand tu la supprimes</span>}
+          </div>
+          {downloading
+            ? <span className="st-muted">{speed > 0 && `↓ ${formatSpeed(speed)} · `}{formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</span>
+            : <button type="button" className="btn st-btn" disabled={!!job} title={job ? 'Une autre opération est en cours' : undefined} onClick={() => downloadForPlaylist(targets, playlistId)}>📥 Tout télécharger</button>}
+        </div>
+      )}
+      {temporary.length > 0 && (
+        <div className="cl-bar temp">
+          <span className="cl-bar-icon">⏳</span>
+          <div>
+            <b>{temporary.length} vidéo{t} temporaire{t} sur le PC</b>
+            <span className="st-muted">Elle{t} partir{t ? 'ont' : 'a'} avec la playlist et rester{t ? 'ont' : 'a'} dans le cloud</span>
+          </div>
+          <button type="button" className="btn-secondary st-btn" onClick={() => keepOnPc(temporary).catch((e) => toast.error(e.message || 'Opération impossible'))}>📌 Garder sur le PC</button>
+        </div>
+      )}
+    </>
   )
 }

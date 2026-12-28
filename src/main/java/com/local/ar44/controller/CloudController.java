@@ -10,24 +10,27 @@ import org.springframework.web.util.HtmlUtils;
 
 import java.io.IOException;
 import java.net.InetAddress;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Google Drive : connexion, clé de chiffrement, envoi (la récupération passe par /api/storage/reintegrate). */
+/** Comptes Google Drive : connexion, clé de chiffrement, envoi (la récupération passe par /api/storage/reintegrate). */
 @RestController
 @RequestMapping("/api/cloud")
 public class CloudController {
 
-    private final GoogleDriveService drive;
+    private final GoogleDrives drives;
     private final CloudKeyService keys;
     private final StorageService storage;
     private final AppConfigService config;
     private final CloudQueueService queue;
+    private final TransferMeter meter;
 
-    public CloudController(GoogleDriveService drive, CloudKeyService keys, StorageService storage, AppConfigService config,
-                           CloudQueueService queue) {
-        this.drive = drive;
+    public CloudController(GoogleDrives drives, CloudKeyService keys, StorageService storage, AppConfigService config,
+                           CloudQueueService queue, TransferMeter meter) {
+        this.meter = meter;
+        this.drives = drives;
         this.keys = keys;
         this.storage = storage;
         this.config = config;
@@ -37,30 +40,54 @@ public class CloudController {
     @GetMapping("/status")
     public Map<String, Object> status() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("dir", drive.dir().toString());
-        m.put("hasClient", drive.hasClient());
-        m.put("connected", drive.isConnected());
+        m.put("dir", drives.dir().toString());
+        m.put("hasClient", drives.hasClient());
+        m.put("connected", drives.isConnected());
         m.put("keySaved", keys.isSaved());
         m.put("keyMissing", keys.isMissing());
-        if (drive.isConnected()) {
-            try {
-                GoogleDriveService.Account a = drive.account();
-                m.put("email", a.email());
-                m.put("used", a.used());
-                m.put("limit", a.limit());
-            } catch (IOException e) {
-                m.put("error", e.getMessage());
+        // used et limit additionnent les comptes joignables ; error : aucun ne l'est.
+        Map<Integer, long[]> contents = drives.contents();
+        List<Map<String, Object>> accounts = new ArrayList<>();
+        long used = 0, limit = 0;
+        boolean unlimited = false, reachable = false;
+        String error = null;
+        for (GoogleDriveService d : drives.known()) {
+            Map<String, Object> a = new LinkedHashMap<>();
+            long[] content = contents.getOrDefault(d.slot(), new long[2]);
+            a.put("slot", d.slot());
+            a.put("connected", d.isConnected());
+            a.put("videos", content[0]);
+            a.put("bytes", content[1]);
+            if (d.isConnected()) {
+                try {
+                    GoogleDriveService.Account info = d.account();
+                    a.put("used", info.used());
+                    a.put("limit", info.limit());
+                    used += info.used();
+                    limit += info.limit();
+                    unlimited |= info.limit() <= 0;
+                    reachable = true;
+                } catch (IOException e) {
+                    a.put("error", e.getMessage());
+                    error = e.getMessage();
+                }
             }
+            a.put("label", d.label());
+            accounts.add(a);
         }
+        m.put("accounts", accounts);
+        m.put("used", used);
+        m.put("limit", unlimited ? 0 : limit);
+        if (!reachable && error != null) m.put("error", error);
         return m;
     }
 
     @PostMapping("/connect")
-    public ResponseEntity<?> connect(HttpServletRequest request) {
+    public ResponseEntity<?> connect(@RequestParam(required = false) Integer slot, HttpServletRequest request) {
         if (!isLocal(request)) return ResponseEntity.status(403).body("À faire depuis le PC où tourne l'application.");
         try {
-            return ResponseEntity.ok(Map.of("url", drive.startAuth(request.getLocalPort())));
-        } catch (IOException e) {
+            return ResponseEntity.ok(Map.of("url", drives.startAuth(request.getLocalPort(), slot)));
+        } catch (IOException | IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
     }
@@ -73,9 +100,9 @@ public class CloudController {
         boolean ok = false;
         try {
             if (error != null || code == null) throw new IOException("autorisation refusée");
-            drive.finishAuth(state, code);
+            String account = drives.finishAuth(state, code).label();
             queue.resume();
-            message = "Google Drive est connecté. Tu peux fermer cet onglet et revenir à l'application.";
+            message = "Google Drive est connecté : " + account + ". Tu peux fermer cet onglet et revenir à l'application.";
             ok = true;
         } catch (IOException e) {
             message = "Connexion impossible : " + e.getMessage() + ".";
@@ -86,8 +113,8 @@ public class CloudController {
     }
 
     @PostMapping("/disconnect")
-    public ResponseEntity<?> disconnect() throws IOException {
-        drive.disconnect();
+    public ResponseEntity<?> disconnect(@RequestParam int slot) throws IOException {
+        drives.get(slot).disconnect();
         return ResponseEntity.ok(status());
     }
 
@@ -118,7 +145,7 @@ public class CloudController {
     }
 
     /** keepLocal = false : « expédier », le fichier local est supprimé après vérification. */
-    public record UploadRequest(List<Long> ids, Boolean keepLocal) {}
+    public record UploadRequest(List<Long> ids, Boolean keepLocal, Integer account) {}
 
     public record IdsRequest(List<Long> ids) {}
 
@@ -131,7 +158,7 @@ public class CloudController {
     @PostMapping("/upload")
     public ResponseEntity<?> upload(@RequestBody UploadRequest body) {
         try {
-            return ResponseEntity.ok(queue.add(body.ids() == null ? List.of() : body.ids(), !Boolean.FALSE.equals(body.keepLocal())));
+            return ResponseEntity.ok(queue.add(body.ids() == null ? List.of() : body.ids(), !Boolean.FALSE.equals(body.keepLocal()), body.account()));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -140,6 +167,38 @@ public class CloudController {
     @GetMapping("/queue")
     public Map<String, Object> queue() {
         return queue.status();
+    }
+
+    @GetMapping("/stats")
+    public Map<String, Object> stats() {
+        return meter.summary();
+    }
+
+    /** Quand envoyer, à quelle vitesse et vers quel compte. */
+    @PostMapping("/settings")
+    public ResponseEntity<?> settings(@RequestBody CloudQueueService.Settings body) {
+        try {
+            return ResponseEntity.ok(queue.saveSettings(body));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
+    @PostMapping("/queue/pause")
+    public Map<String, Object> pauseQueue() {
+        return queue.pause();
+    }
+
+    /** Envoie sans attendre l'heure prévue : toute la file, ou seulement ids. */
+    @PostMapping("/queue/now")
+    public Map<String, Object> sendNow(@RequestBody IdsRequest body) {
+        return queue.sendNow(body.ids() == null ? List.of() : body.ids());
+    }
+
+    /** Fin de la pause : retour à l'horaire. */
+    @PostMapping("/queue/unpause")
+    public Map<String, Object> unpauseQueue() {
+        return queue.unpause();
     }
 
     /** Reprend la file, avec les vidéos en échec (toutes, ou seulement ids). */

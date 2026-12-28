@@ -1,30 +1,29 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import { sendToCloudQueue, startStorageJob } from '../storageJob'
+import { queueDelayText, sendToCloudQueue } from '../storageJob'
 import { toast } from '../toast'
 import { requestClipNotificationPermission } from './ClipJobsTray'
+import CloudTarget from './CloudTarget'
 import { formatBytes } from './StorageSection'
 
 /**
- * Exporter une ou plusieurs vidéos : expédier ou copier dans le cloud, déplacer sur l'autre disque.
- * `onSend(videos, keepLocal)` et `onMove(videos)` font le travail puis ferment ; une erreur levée s'affiche ici.
+ * Exporter une ou plusieurs vidéos : les expédier ou les copier dans le cloud.
+ * `onSend(videos, keepLocal, account)` fait le travail puis ferme ; une erreur levée s'affiche ici.
  */
-export default function ExportDialog({ videos, onSend, onMove, onClose }) {
+export default function ExportDialog({ videos, onSend, onClose }) {
   const [info, setInfo] = useState(null)
+  const [account, setAccount] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let alive = true
     Promise.all([
-      api.get('/storage/settings'),
       api.get('/storage/sizes'),
-      api.get('/storage/overview').catch(() => null),
       api.get('/cloud/status').catch(() => null),
-    ]).then(([settings, sizes, overview, cloud]) => alive && setInfo({
+    ]).then(([sizes, cloud]) => alive && setInfo({
       sizes: sizes || {},
-      exportDir: settings?.exportDir || '',
-      free: overview?.exportDisk?.free ?? null,
+      accounts: cloud?.accounts || [],
       cloudReady: !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error,
     })).catch((e) => alive && setError(e.message || 'Impossible de lire les réglages'))
     return () => { alive = false }
@@ -46,9 +45,6 @@ export default function ExportDialog({ videos, onSend, onMove, onClose }) {
   }
 
   const noCloud = 'Connecte d’abord Google Drive dans la page Stockage'
-  const noDisk = info && (!info.exportDir ? 'Dossier à régler dans Stockage › 📁 Dossiers'
-    : info.free == null ? 'Disque non branché'
-      : bytes(local) > info.free ? `Pas assez de place (${formatBytes(info.free)} libres)` : null)
 
   return (
     <div className="modal-overlay" style={{ zIndex: 10500 }} onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose() }}>
@@ -61,15 +57,13 @@ export default function ExportDialog({ videos, onSend, onMove, onClose }) {
               {!many && <>« {videos[0]?.title || 'cette vidéo'} »{size(videos)}. </>}{many ? 'Leur fiche reste' : 'Sa fiche reste'} toujours dans l’application.
               {many && away > 0 && <><br />{away} déjà exportée{away > 1 ? 's' : ''}, laissée{away > 1 ? 's' : ''} de côté.</>}
             </p>
+            {info.cloudReady && <CloudTarget accounts={info.accounts} value={account} onChange={setAccount} />}
             <div className="export-choices">
-              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !local.length} onClick={() => run(() => onSend(local, false))}>
+              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !local.length} onClick={() => run(() => onSend(local, false, account))}>
                 <span>🚀</span><span>Expédier dans le cloud<small>{!info.cloudReady ? noCloud : !local.length ? 'Déjà exportée' + (many ? 's' : '') : `${count(local)}${local.length > 1 ? 'vérifiées puis supprimées' : 'vérifiée puis supprimée'} du PC`}</small></span>
               </button>
-              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !toCopy.length} onClick={() => run(() => onSend(toCopy, true))}>
+              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !toCopy.length} onClick={() => run(() => onSend(toCopy, true, account))}>
                 <span>☁️</span><span>Copier dans le cloud<small>{!info.cloudReady ? noCloud : !toCopy.length ? `Déjà dans le cloud ou exportée${many ? 's' : ''}` : `${count(toCopy)}${toCopy.length > 1 ? 'gardées' : 'gardée'} aussi sur le PC`}</small></span>
-              </button>
-              <button type="button" className="export-choice" disabled={busy || !!noDisk || !local.length} onClick={() => run(() => onMove(local))}>
-                <span>💽</span><span>Déplacer sur l’autre disque<small>{noDisk || (!local.length ? 'Déjà exportée' + (many ? 's' : '') : `${count(local)}${info.exportDir}`)}</small></span>
               </button>
             </div>
           </>
@@ -87,17 +81,11 @@ export default function ExportDialog({ videos, onSend, onMove, onClose }) {
 /** Fenêtre d'export pour une sélection : tout se fait en tâche de fond. `onDone` vide la sélection. */
 export function ExportSelectionDialog({ videos, onClose, onDone }) {
   const plural = (n) => `${n} vidéo${n > 1 ? 's' : ''}`
-  const send = async (list, keepLocal) => {
+  const send = async (list, keepLocal, account) => {
     requestClipNotificationPermission()
-    await sendToCloudQueue(list.map((v) => v.id), keepLocal)
-    toast.info(`${plural(list.length)} dans la file d’envoi`, { icon: keepLocal ? '☁️' : '🚀' })
+    await sendToCloudQueue(list.map((v) => v.id), keepLocal, account)
+    toast.info(`${plural(list.length)} dans la file d’envoi`, { icon: keepLocal ? '☁️' : '🚀', detail: queueDelayText() })
     onDone()
   }
-  const move = async (list) => {
-    requestClipNotificationPermission()
-    await startStorageJob('/storage/export', { ids: list.map((v) => v.id) })
-    toast.info(`${plural(list.length)} vers l’autre disque`, { icon: '💽' })
-    onDone()
-  }
-  return <ExportDialog videos={videos} onSend={send} onMove={move} onClose={onClose} />
+  return <ExportDialog videos={videos} onSend={send} onClose={onClose} />
 }

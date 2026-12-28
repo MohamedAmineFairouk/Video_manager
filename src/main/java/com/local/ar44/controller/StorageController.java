@@ -66,6 +66,13 @@ public class StorageController {
         }
     }
 
+    /** Des vidéos téléchargées pour une playlist restent finalement sur ce PC. */
+    @PostMapping("/keep")
+    public ResponseEntity<Void> keep(@RequestBody Map<String, List<Long>> body) {
+        storageService.keepOnPc(body.getOrDefault("ids", List.of()));
+        return ResponseEntity.ok().build();
+    }
+
     @GetMapping("/job")
     public ResponseEntity<?> job() {
         Map<String, Object> job = storageService.currentJob();

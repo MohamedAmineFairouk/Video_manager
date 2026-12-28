@@ -284,3 +284,20 @@
 .cq-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .cq-error { color: #fca5a5; overflow-wrap: anywhere; }
 .cq-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+
+/* ---------- Comptes, programmation des envois et flux du cloud ---------- */
+.cl-accounts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.cl-account { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.07); background: rgba(255, 255, 255, 0.03); font-size: 13px; }
+.cl-account > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cl-account.off { border-color: rgba(250, 204, 21, 0.35); }
+.cl-bar.temp { border-color: rgba(251, 191, 36, 0.4); background: rgba(251, 191, 36, 0.08); }
+.cq-speed { margin-left: auto; font-variant-numeric: tabular-nums; }
+.cq-speed + .st-link { margin-left: 0; }
+.cq-rest { flex-wrap: wrap; background: rgb(var(--c-a) / 0.1); color: rgb(var(--c-text-2)); }
+.cs-window { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: rgb(var(--c-text-2)); }
+.cs-window input { width: auto; margin: 0; padding: 4px 8px; font-size: 12.5px; border-radius: 999px; color-scheme: dark; }
+.cs-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.cs-value { margin: 6px 0 2px; font-size: 22px; font-weight: 800; color: rgb(var(--c-p-pale)); font-variant-numeric: tabular-nums; }
+.st-job-bar.still span { animation: none; }
+.cs-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+.exported-overlay .btn-secondary { width: auto; padding: 10px 18px; }

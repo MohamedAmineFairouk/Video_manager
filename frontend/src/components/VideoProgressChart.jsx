@@ -16,9 +16,9 @@ const formatDate = (iso, options) => new Date(`${iso}T00:00:00`).toLocaleDateStr
 const shortDate = (iso) => formatDate(iso, { day: '2-digit', month: '2-digit', year: '2-digit' })
 const longDate = (iso) => formatDate(iso, { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })
 
-// Pas « rond » (1, 2 ou 5 × 10ⁿ) donnant environ 4 graduations entières.
-function gridStep(max) {
-  const raw = Math.max(1, max / 4)
+// Pas « rond » (1, 2 ou 5 × 10ⁿ) donnant environ `count` graduations.
+export function gridStep(max, count = 4) {
+  const raw = max / count
   const pow = 10 ** Math.floor(Math.log10(raw))
   return [1, 2, 5, 10].map((m) => m * pow).find((s) => s >= raw)
 }
@@ -38,7 +38,7 @@ export default function VideoProgressChart({ data }) {
   const latest = points[last]
 
   const highest = Math.max(1, ...points.map((p) => p.total))
-  const step = gridStep(highest)
+  const step = Math.max(1, gridStep(highest))
   const max = Math.ceil(highest / step) * step
   const ticks = Array.from({ length: Math.round(max / step) + 1 }, (_, i) => i * step)
 
@@ -105,7 +105,10 @@ export default function VideoProgressChart({ data }) {
         ))}
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           {SERIES.map((s) => (
-            <polyline key={s.key} style={{ stroke: s.color }} points={points.map((p, i) => `${x(i)},${y(p[s.key])}`).join(' ')} />
+            <polygon key={`${s.key}-${range}`} style={{ fill: s.color }} points={`0,100 ${points.map((p, i) => `${x(i)},${y(p[s.key])}`).join(' ')} 100,100`} />
+          ))}
+          {SERIES.map((s) => (
+            <polyline key={`${s.key}-${range}`} style={{ stroke: s.color }} points={points.map((p, i) => `${x(i)},${y(p[s.key])}`).join(' ')} />
           ))}
         </svg>
         {hovered && (

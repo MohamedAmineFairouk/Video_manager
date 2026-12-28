@@ -20,6 +20,7 @@ public class VideoResponse {
     private String comment;
     private Boolean exported;
     private Boolean cloud; // copie à jour dans Google Drive
+    private Boolean temporary; // sur ce PC le temps d'une playlist (voir TempDownload)
     private java.time.LocalDateTime lastWatchedAt;
 
     // getters/setters

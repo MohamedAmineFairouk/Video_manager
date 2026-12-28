@@ -40,6 +40,12 @@ public final class CloudCrypto {
         return key;
     }
 
+    public static byte[] newSalt() {
+        byte[] salt = new byte[32];
+        new SecureRandom().nextBytes(salt);
+        return salt;
+    }
+
     /** Empreinte courte de la clé : permet de dire « ce n'est pas la bonne clé » sans la révéler. */
     public static byte[] fingerprint(byte[] key) {
         return Arrays.copyOf(hmac(key, "ar44-key-id".getBytes(StandardCharsets.US_ASCII)), 4);
@@ -85,12 +91,11 @@ public final class CloudCrypto {
         private byte[] current;
         private int pos;
 
-        public EncryptingStream(InputStream in, long size, byte[] key) throws GeneralSecurityException {
+        /** Le même sel ne doit resservir que pour reprendre l'envoi du même fichier, inchangé. */
+        public EncryptingStream(InputStream in, long size, byte[] key, byte[] salt) throws GeneralSecurityException {
             this.in = in;
             this.size = size;
             this.total = chunks(size);
-            byte[] salt = new byte[32];
-            new SecureRandom().nextBytes(salt);
             this.header = ByteBuffer.allocate(HEADER).put(MAGIC).put(fingerprint(key)).put(salt).putLong(size).array();
             this.fileKey = new SecretKeySpec(hmac(key, salt), "AES");
             this.sha256 = MessageDigest.getInstance("SHA-256");

@@ -1,7 +1,7 @@
 import { useRouter } from '../router'
 import { useAuth } from '../context/AuthContext'
 
-const PAGES = [
+export const PAGES = [
   { to: '/stats', icon: '📊', title: 'Statistiques' },
   { to: '/storage', icon: '💾', title: 'Stockage et cloud' },
   { to: '/organize', icon: '🏷️', title: 'Créateurs et tags' },

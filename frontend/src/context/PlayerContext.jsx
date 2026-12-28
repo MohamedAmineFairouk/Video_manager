@@ -28,7 +28,7 @@ export function PlayerProvider({ children }) {
       const byId = new Map(all.map((v) => [v.id, v]))
       setQueue((prev) => prev.map((v) => {
         const fresh = byId.get(v.id)
-        return v.exported && fresh && !fresh.exported ? { ...v, exported: false, cloud: fresh.cloud } : v
+        return v.exported && fresh && !fresh.exported ? { ...v, exported: false, cloud: fresh.cloud, temporary: fresh.temporary } : v
       }))
     }).catch(() => {})
   }, [recoveredTick])

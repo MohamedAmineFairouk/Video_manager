@@ -18,6 +18,8 @@ public class CloudQueueItem {
 
     private boolean keepLocal; // false : « expédier », le fichier local est supprimé après vérification
 
+    private Integer account; // compte Google Drive choisi ; null : le moins chargé
+
     @Column(length = 1000)
     private String error; // null : en attente ; sinon mise de côté jusqu'à ce qu'on la relance
 

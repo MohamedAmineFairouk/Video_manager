@@ -3,7 +3,10 @@ import { api } from '../api/client'
 import { watchStorageJob } from '../storageJob'
 import { toast } from '../toast'
 import ConfirmModal from './ConfirmModal'
+import { leastLoaded } from './CloudTarget'
+import { Ring } from './Dash'
 import PinInput from './PinInput'
+import { formatBytes } from './StorageSection'
 
 function Step({ n, done, active, title, children }) {
   return (
@@ -67,28 +70,30 @@ function KeyBackup({ onSaved }) {
 
 /** Mise en place de Google Drive, étape par étape, puis état du compte. */
 export default function CloudCard({ status, onStatus, onRefresh }) {
-  const [waiting, setWaiting] = useState(false)
+  const [waiting, setWaiting] = useState(null) // comptes qui marchaient déjà quand la connexion a été demandée
   const [showKey, setShowKey] = useState(false)
-  const [askDisconnect, setAskDisconnect] = useState(false)
+  const [askDisconnect, setAskDisconnect] = useState(null) // compte à déconnecter
   const refreshRef = useRef(onRefresh)
   refreshRef.current = onRefresh
 
   // Pendant l'autorisation (autre onglet), on guette la connexion.
   useEffect(() => {
     if (!waiting) return undefined
-    if (status?.connected && !status.error) { setWaiting(false); watchStorageJob(); toast.success('Google Drive connecté', { icon: '☁️', detail: status.email }); return undefined }
+    const added = status?.accounts?.find((a) => a.connected && !a.error && !waiting.includes(a.slot))
+    if (added) { setWaiting(null); watchStorageJob(); toast.success('Google Drive connecté', { icon: '☁️', detail: added.label }); return undefined }
     const id = setInterval(() => refreshRef.current(), 2000)
-    const stop = setTimeout(() => setWaiting(false), 15 * 60000)
+    const stop = setTimeout(() => setWaiting(null), 15 * 60000)
     return () => { clearInterval(id); clearTimeout(stop) }
   }, [waiting, status])
 
-  const connect = async () => {
+  // slot : compte à reconnecter ; sans slot, un compte de plus.
+  const connect = async (slot) => {
     // Ouvert tout de suite, pendant le clic : sinon le navigateur bloque l'onglet.
     const tab = window.open('', '_blank')
     try {
-      const { url } = await api.post('/cloud/connect')
+      const { url } = await api.post(`/cloud/connect${slot ? `?slot=${slot}` : ''}`)
       if (tab) tab.location.href = url; else window.location.href = url
-      setWaiting(true)
+      setWaiting((status.accounts || []).filter((a) => a.connected && !a.error).map((a) => a.slot))
     } catch (e) {
       tab?.close()
       toast.error('Connexion impossible', { detail: e.message })
@@ -96,24 +101,43 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
   }
 
   const disconnect = async () => {
-    setAskDisconnect(false)
-    onStatus(await api.post('/cloud/disconnect'))
+    setAskDisconnect(null)
+    onStatus(await api.post(`/cloud/disconnect?slot=${askDisconnect.slot}`))
   }
 
   if (!status) return null
-  const { hasClient, connected, keySaved, keyMissing, error } = status
-  const ready = connected && keySaved && !error && !keyMissing
+  const { hasClient, connected, keySaved, keyMissing, accounts } = status
+  const ready = connected && keySaved && !keyMissing
+  const lightest = accounts.filter((a) => a.connected && !a.error).length > 1 ? leastLoaded(accounts) : null
 
   return (
     <div className="st-card">
       <div className="st-card-title">
         ☁ Google Drive
-        {ready && <span className="st-count">{status.email || 'connecté'}</span>}
-        {connected && <button type="button" className="st-link" onClick={() => setAskDisconnect(true)}>Déconnecter</button>}
+        {accounts.length > 1 && <span className="st-count">{accounts.length} comptes</span>}
+        {connected && <button type="button" className="st-link" onClick={() => connect()}>{waiting ? 'En attente de Google… (rouvrir)' : '＋ Ajouter un compte'}</button>}
       </div>
 
       {keyMissing && <p className="cl-warn">⚠ La clé de chiffrement n’est plus là. Remets ta sauvegarde <code>ar44_cle_cloud.txt</code> dans <code>{status.dir}</code> pour pouvoir récupérer tes vidéos.</p>}
-      {error && <p className="cl-warn">⚠ {error}{/reconnecte/.test(error) && <> <button type="button" className="cl-inline" onClick={connect}>Reconnecter</button></>}</p>}
+      {accounts.length > 0 && (
+        <div className="cl-accounts">
+          {accounts.map((a) => (
+            <div key={a.slot} className={`cl-account ${a.error || !a.connected ? 'off' : ''}`}>
+              {a.limit > 0 ? <Ring pct={(a.used / a.limit) * 100} level={a.used / a.limit > 0.9 ? 'danger' : a.used / a.limit > 0.75 ? 'warn' : ''} size={54} /> : <span className="dash-tile-icon" aria-hidden="true">☁</span>}
+              <div>
+                <b className="st-ellipsis">{a.label}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
+                <small className="st-muted">
+                  {a.videos} vidéo{a.videos > 1 ? 's' : ''} · {formatBytes(a.bytes)}
+                  {a.limit > 0 && ` · ${formatBytes(Math.max(0, a.limit - a.used))} libres sur ${formatBytes(a.limit)}`}
+                </small>
+                {(a.error || !a.connected) && <small className="cl-error">{a.error || 'Déconnecté : reconnecte-le pour récupérer ses vidéos'}</small>}
+              </div>
+              {(a.error || !a.connected) && <button type="button" className="btn st-btn" onClick={() => connect(a.slot)}>Reconnecter</button>}
+              {a.connected && <button type="button" className="st-link" onClick={() => setAskDisconnect(a)}>Déconnecter</button>}
+            </div>
+          ))}
+        </div>
+      )}
 
       {ready ? (
         <>
@@ -137,7 +161,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
           </Step>
           <Step n={2} done={connected} active={hasClient && !connected} title="Connecter Google Drive">
             <p className="st-muted">L’application ne verra que les fichiers qu’elle y met elle-même.</p>
-            <button type="button" className="btn st-btn" onClick={connect}>{waiting ? 'En attente de Google… (rouvrir)' : 'Connecter Google Drive'}</button>
+            <button type="button" className="btn st-btn" onClick={() => connect()}>{waiting ? 'En attente de Google… (rouvrir)' : 'Connecter Google Drive'}</button>
           </Step>
           <Step n={3} done={keySaved} active={connected && !keySaved} title="Sauvegarder la clé de chiffrement">
             <KeyBackup onSaved={onStatus} />
@@ -145,12 +169,12 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
         </div>
       )}
       <ConfirmModal
-        open={askDisconnect}
+        open={!!askDisconnect}
         title="Déconnecter Google Drive"
         confirmLabel="Déconnecter"
-        text="Déconnecter Google Drive ? Les vidéos déjà envoyées y restent, mais tu devras te reconnecter pour les récupérer."
+        text={`Déconnecter ${askDisconnect?.label} ? Les vidéos déjà envoyées y restent, mais tu devras te reconnecter pour les récupérer.`}
         onConfirm={disconnect}
-        onCancel={() => setAskDisconnect(false)}
+        onCancel={() => setAskDisconnect(null)}
       />
     </div>
   )

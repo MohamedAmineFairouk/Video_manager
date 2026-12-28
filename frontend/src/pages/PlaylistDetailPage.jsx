@@ -14,7 +14,7 @@ import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
 import { toast } from '../toast'
 import CloudDownloadBar from '../components/CloudDownloadBar'
-import { useRecoveredTick } from '../storageJob'
+import { useRecoveredTick, watchStorageJob } from '../storageJob'
 
 export default function PlaylistDetailPage({ playlistId }) {
   const [playlist, setPlaylist] = useState(null)
@@ -62,7 +62,7 @@ export default function PlaylistDetailPage({ playlistId }) {
   useEffect(() => {
     api.get(`/playlists/${playlistId}`).then((data) => {
       const byId = new Map((data.videos || []).map((v) => [v.id, v]))
-      setPlaylist((p) => (p && p.id === data.id ? { ...p, videos: p.videos.map((v) => (byId.has(v.id) ? { ...v, exported: byId.get(v.id).exported, cloud: byId.get(v.id).cloud } : v)) } : p))
+      setPlaylist((p) => (p && p.id === data.id ? { ...p, videos: p.videos.map((v) => (byId.has(v.id) ? { ...v, exported: byId.get(v.id).exported, cloud: byId.get(v.id).cloud, temporary: byId.get(v.id).temporary } : v)) } : p))
     }).catch(() => {})
   }, [recoveredTick])
 
@@ -78,6 +78,7 @@ export default function PlaylistDetailPage({ playlistId }) {
   const deletePlaylist = async () => {
     await api.del(`/playlists/${playlistId}`)
     setConfirmDeleteOpen(false)
+    watchStorageJob() // ses vidéos temporaires quittent le PC en tâche de fond
     toast.success('Playlist supprimée', { icon: '🗑️', detail: playlist?.name })
     navigate('/playlists')
   }
@@ -150,6 +151,8 @@ export default function PlaylistDetailPage({ playlistId }) {
     })
   }
 
+  const temporary = playlistVideos.filter((v) => v.temporary && !v.exported).length
+
   return (
     <div className="app">
       <Sidebar>
@@ -205,7 +208,7 @@ export default function PlaylistDetailPage({ playlistId }) {
               </div>
             </div>
 
-            <CloudDownloadBar videos={playlistVideos} />
+            <CloudDownloadBar videos={playlistVideos} playlistId={playlist.id} />
 
             <div className="list-controls">
               <div />
@@ -248,7 +251,7 @@ export default function PlaylistDetailPage({ playlistId }) {
 
       <ConfirmModal
         open={confirmDeleteOpen}
-        text={`Supprimer la playlist "${playlist?.name}" ? Les vidéos ne seront pas supprimées.`}
+        text={`Supprimer la playlist "${playlist?.name}" ? ${temporary ? `Les vidéos téléchargées pour elle (${temporary}) quitteront le PC mais restent dans le cloud ; les autres ne bougent pas.` : 'Les vidéos ne seront pas supprimées.'}`}
         onConfirm={deletePlaylist}
         onCancel={() => setConfirmDeleteOpen(false)}
       />

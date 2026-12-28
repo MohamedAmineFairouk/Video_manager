@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { removeFromCloudQueue, retryCloudQueue, useStorageJob, watchStorageJob } from '../storageJob'
+import { pauseCloudQueue, removeFromCloudQueue, retryCloudQueue, sendCloudQueueNow, unpauseCloudQueue, useStorageJob, watchStorageJob } from '../storageJob'
 import { toast } from '../toast'
 import { formatBytes } from './StorageSection'
 
@@ -17,6 +17,16 @@ function useCountdown(ms) {
   return left
 }
 
+/** Octets par seconde, avec une décimale : 3,4 Mo/s. */
+export function formatSpeed(bps) {
+  return bps >= 1024 ** 2 ? `${(bps / 1024 ** 2).toFixed(1).replace('.', ',')} Mo/s` : `${Math.round(bps / 1024)} Ko/s`
+}
+
+export function formatEta(seconds) {
+  const min = Math.max(1, Math.round(seconds / 60))
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`
+}
+
 /** File d'attente des envois vers Google Drive : avancement, pause et reprise, vidéos en échec. */
 export default function CloudQueue() {
   const { queue } = useStorageJob()
@@ -30,6 +40,9 @@ export default function CloudQueue() {
   const failed = items.filter((v) => v.status === 'error')
   const waiting = items.filter((v) => v.status === 'pending')
   const stopped = state === 'waiting' || state === 'blocked'
+  const resting = state === 'paused' || state === 'scheduled'
+  const speed = queue.speed.up
+  const eta = speed > 0 ? formatEta((queue.pendingBytes - bytesDone) / speed) : null
   const pct = current?.size ? Math.min(100, (bytesDone / current.size) * 100) : 0
 
   const act = async (fn, ids) => {
@@ -37,7 +50,8 @@ export default function CloudQueue() {
     try { await fn(ids) } catch (e) { toast.error(e.message || 'Opération impossible') } finally { setBusy(false) }
   }
 
-  const title = state === 'blocked' ? '⏸ Envois en pause' : state === 'waiting' ? '⏳ Envois en attente de connexion' : current || waiting.length ? '☁ Envois vers le cloud' : '⚠ Envois à relancer'
+  const title = state === 'blocked' ? '⏸ Envois en pause' : state === 'waiting' ? '⏳ Envois en attente de connexion'
+    : state === 'scheduled' ? `⏰ Envois programmés à ${queue.settings.from}` : state === 'paused' || state === 'stopping' ? '⏸ Envois en pause' : current || waiting.length ? '☁ Envois vers le cloud' : '⚠ Envois à relancer'
   const todo = waiting.length + (current ? 1 : 0)
 
   return (
@@ -45,7 +59,19 @@ export default function CloudQueue() {
       <div className="st-card-title">
         {title}
         <span className="st-count">{[todo && `${todo} à envoyer`, failed.length && `${failed.length} en échec`].filter(Boolean).join(' · ')}</span>
+        {current && speed > 0 && <span className="st-muted cq-speed">↑ {formatSpeed(speed)}{eta && ` · encore ${eta}`}</span>}
+        {(current || (waiting.length > 0 && !resting && !stopped)) && <button type="button" className="st-link" disabled={busy || state === 'stopping'} title="L’envoi en cours reprendra là où il s’est arrêté" onClick={() => act(pauseCloudQueue)}>{state === 'stopping' ? 'Arrêt…' : '⏸ Pause'}</button>}
       </div>
+
+      {resting && (
+        <div className="cq-stop cq-rest">
+          <span>{state === 'scheduled' ? `Départ dans ${formatEta(queue.startsInMs / 1000)}, jusqu’à ${queue.settings.to}.` : queue.paused ? 'En pause : rien ne part tant que tu ne relances pas.' : 'Mode manuel : lance les envois quand tu veux.'}</span>
+          <span className="cl-row-actions">
+            {queue.paused && queue.settings.mode === 'window' && <button type="button" className="btn-secondary st-btn" disabled={busy} onClick={() => act(unpauseCloudQueue)}>⏰ Reprendre l’horaire</button>}
+            <button type="button" className="btn st-btn" disabled={busy} onClick={() => act(sendCloudQueueNow, [])}>▶ {queue.paused ? 'Continuer' : 'Envoyer'} maintenant</button>
+          </span>
+        </div>
+      )}
 
       {stopped && (
         <div className="cq-stop">
@@ -63,7 +89,8 @@ export default function CloudQueue() {
               {v.status === 'running' && <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>}
               {v.status === 'error' && <small className="cq-error">{v.error}</small>}
             </div>
-            <span className="st-muted">{v.status === 'running' ? `${Math.round(pct)} % · ` : v.status === 'pending' ? 'en attente · ' : ''}{formatBytes(v.size)}</span>
+            <span className="st-muted">{v.status === 'running' ? `${Math.round(pct)} % · ` : v.status === 'pending' ? (v.sentBytes > 0 && v.size ? `reprendra à ${Math.floor((v.sentBytes / v.size) * 100)} % · ` : v.now ? 'juste après · ' : 'en attente · ') : ''}{formatBytes(v.size)}</span>
+            {v.status === 'pending' && !v.now && <button type="button" className="st-row-btn" disabled={busy} title="Envoyer celle-ci sans attendre" onClick={() => act(sendCloudQueueNow, [v.id])}>▶</button>}
             {v.status === 'error' && <button type="button" className="st-row-btn" disabled={busy} title="Réessayer" onClick={() => act(retryCloudQueue, [v.id])}>↻</button>}
             <button type="button" className="st-row-btn" disabled={busy} title={v.status === 'running' ? 'Arrêter cet envoi (la vidéo reste sur le PC)' : 'Retirer de la file (la vidéo reste sur le PC)'} onClick={() => act(removeFromCloudQueue, [v.id])}>✕</button>
           </div>

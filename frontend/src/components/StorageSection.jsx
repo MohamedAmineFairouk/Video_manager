@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, thumbnailUrl } from '../api/client'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
-import { sendToCloudQueue, startStorageJob, useStorageJob } from '../storageJob'
+import { queueDelayText, sendToCloudQueue, startStorageJob, useStorageJob } from '../storageJob'
 import { requestClipNotificationPermission } from './ClipJobsTray'
 import CloudCard from './CloudCard'
 import CloudQueue from './CloudQueue'
+import CloudSchedule from './CloudSchedule'
+import CloudTarget from './CloudTarget'
+import { CountUp, Ring } from './Dash'
 import ExportedVideos from './ExportedVideos'
 
 export function formatBytes(bytes) {
@@ -63,7 +66,7 @@ function DiskGauge({ title, icon, disk, segments, note }) {
     return (
       <div className="st-disk off">
         <div className="st-disk-head"><span className="st-disk-icon">{icon}</span><b>{title}</b></div>
-        <p className="st-muted">{disk?.error ? 'Disque inaccessible' : 'Non configuré ou non branché'}</p>
+        <p className="st-muted">{disk?.error ? 'Disque inaccessible' : 'Taille inconnue'}</p>
       </div>
     )
   }
@@ -73,12 +76,12 @@ function DiskGauge({ title, icon, disk, segments, note }) {
   return (
     <div className="st-disk">
       <div className="st-disk-head">
-        <span className="st-disk-icon">{icon}</span>
+        <Ring pct={usedPct} level={usedPct > 90 ? 'danger' : usedPct > 75 ? 'warn' : ''} />
         <div>
-          <b>{title}</b>
+          <b>{icon} {title}</b>
           <span className="st-muted">{disk.root} · {formatBytes(disk.total)}</span>
         </div>
-        <span className={`st-disk-free ${usedPct > 90 ? 'danger' : usedPct > 75 ? 'warn' : ''}`}><b>{formatBytes(disk.free)}</b> libres</span>
+        <span className={`st-disk-free ${usedPct > 90 ? 'danger' : usedPct > 75 ? 'warn' : ''}`}><b><CountUp value={disk.free} format={formatBytes} /></b> libres</span>
       </div>
       <div className="st-bar">
         {segments.map((s) => {
@@ -119,7 +122,6 @@ function NumberChip({ value, custom, suffix, max, onChange }) {
 }
 
 const JOB_TITLES = {
-  export: '📤 Export en cours',
   'cloud-remove': '🗑 Suppression du cloud',
 }
 
@@ -141,7 +143,7 @@ function Placement({ overview }) {
         {parts.map((p) => (
           <div key={p.key} className={`pl-part pl-${p.key}`}>
             <span>{p.icon} {p.label}</span>
-            <b>{formatBytes(p.bytes)}</b>
+            <b><CountUp value={p.bytes} format={formatBytes} /></b>
             <small>{p.count} vidéo{p.count > 1 ? 's' : ''}</small>
           </div>
         ))}
@@ -164,47 +166,41 @@ function JobBanner({ job }) {
         <span className="st-muted">{job.done}/{job.total}{job.bytesTotal > 0 && ` · ${formatBytes(job.bytesDone)} / ${formatBytes(job.bytesTotal)}`}</span>
       </div>
       <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>
-      {!job.started && <span className="st-muted">Démarre dès la fin de l’envoi en cours</span>}
+      {!job.started && <span className="st-muted">Démarre dans un instant : l’envoi en cours se met de côté</span>}
       {job.current && <span className="st-muted st-ellipsis">{job.current}</span>}
     </div>
   )
 }
 
 /**
- * Espace disque : occupation des disques, répartition de la bibliothèque, vidéos peu regardées à
- * exporter sur un autre disque, vidéos exportées et réintégration.
+ * Stockage : occupation du disque et des comptes Google Drive, vidéos peu regardées à envoyer dans le cloud,
+ * vidéos déjà envoyées et récupération.
  */
 export default function StorageSection() {
   const [overview, setOverview] = useState(null)
   const [videos, setVideos] = useState(null)
   const [sizes, setSizes] = useState({})
-  const [exported, setExported] = useState([])
   const [criteria, setCriteria] = useState(loadCriteria)
   const [selected, setSelected] = useState(() => new Set())
   const { job, finishedCount, queue, sentCount } = useStorageJob()
   const [cloud, setCloud] = useState(null)
   const [cloudVideos, setCloudVideos] = useState([])
-  const [showSettings, setShowSettings] = useState(false)
-  const [dirs, setDirs] = useState({ exportDir: '', returnDir: '' })
+  const [account, setAccount] = useState(null) // compte choisi pour la sélection, voir CloudTarget
   const [error, setError] = useState('')
   const [limit, setLimit] = useState(40)
 
   const load = useCallback(async () => {
     try {
-      const [ov, vids, sz, ex, cl] = await Promise.all([
+      const [ov, vids, sz, cl] = await Promise.all([
         api.get('/storage/overview'),
         api.get('/videos'),
         api.get('/storage/sizes'),
-        api.get('/storage/exported'),
         api.get('/cloud/videos'),
       ])
       setOverview(ov)
       setCloudVideos(Array.isArray(cl) ? cl : [])
       setVideos(Array.isArray(vids) ? vids : [])
       setSizes(sz || {})
-      setExported(Array.isArray(ex) ? ex : [])
-      setDirs({ exportDir: ov.settings?.exportDir || '', returnDir: ov.settings?.returnDir || '' })
-      if (!ov.settings?.exportDir) setShowSettings(true)
     } catch (e) {
       setError(e.message || 'Chargement impossible')
     }
@@ -258,18 +254,6 @@ export default function StorageSection() {
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(candidates.map((v) => v.id)))
 
   // ---------- Actions ----------
-  const saveDirs = async () => {
-    try {
-      const s = await api.post('/storage/settings', dirs)
-      setDirs({ exportDir: s.exportDir || '', returnDir: s.returnDir || '' })
-      toast.success('Dossiers enregistrés', { icon: '📁' })
-      setShowSettings(false)
-      load()
-    } catch (e) {
-      toast.error(e.message || 'Dossier invalide')
-    }
-  }
-
   const startJob = async (path, body) => {
     try {
       requestClipNotificationPermission()
@@ -279,13 +263,12 @@ export default function StorageSection() {
     }
   }
 
-  const exportSelected = () => startJob('/storage/export', { ids: [...selected] })
   const sendToCloud = async (ids, keepLocal) => {
     try {
       requestClipNotificationPermission()
-      await sendToCloudQueue(ids, keepLocal)
+      await sendToCloudQueue(ids, keepLocal, account)
       setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
-      toast.info(`${ids.length} vidéo${ids.length > 1 ? 's ajoutées' : ' ajoutée'} à la file d’envoi`, { icon: keepLocal ? '☁️' : '🚀' })
+      toast.info(`${ids.length} vidéo${ids.length > 1 ? 's ajoutées' : ' ajoutée'} à la file d’envoi`, { icon: keepLocal ? '☁️' : '🚀', detail: queueDelayText() })
     } catch (e) {
       toast.error(e.message || 'Envoi impossible')
     }
@@ -293,16 +276,12 @@ export default function StorageSection() {
   const copyToCloud = () => sendToCloud([...selected], true)
   const shipToCloud = (ids) => sendToCloud(ids, false)
   const removeFromCloud = (ids) => startJob('/cloud/remove', { ids })
-  const reintegrateFromReturn = () => startJob('/storage/reintegrate', { ids: [] })
   const reintegrate = (ids) => startJob('/storage/reintegrate', { ids })
 
   if (error && !overview) return <div className="status">{error}</div>
   if (!overview) return <div className="st-loading"><span className="st-job-spinner" /> Analyse du disque…</div>
 
   const vd = overview.videosDisk
-  const exportDisk = overview.exportDisk
-  const exportFree = exportDisk?.free ?? null
-  const notEnough = exportFree != null && selectedBytes > exportFree && exportDisk?.root !== vd?.root
   const maxCreator = Math.max(1, ...overview.topCreators.map((c) => c.bytes))
   const busy = !!job
   const cloudReady = !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error
@@ -310,7 +289,6 @@ export default function StorageSection() {
   const inCloud = new Set((videos || []).filter((v) => v.cloud).map((v) => v.id))
   const toUpload = [...selected].filter((id) => !inCloud.has(id)).reduce((a, id) => a + (sizes[id] || 0), 0)
   const cloudFull = cloudFree != null && toUpload > cloudFree
-  const cloudBytes = cloudVideos.reduce((a, v) => a + (v.size || 0), 0)
 
   return (
     <div className="st-root">
@@ -330,33 +308,26 @@ export default function StorageSection() {
           ]}
           note={selectedBytes > 0 && vd?.total ? <p className="st-gain">Après expédition de la sélection : <b>{formatBytes(vd.free + selectedBytes)}</b> libres (+{formatBytes(selectedBytes)})</p> : null}
         />
-        <DiskGauge
-          title="Disque d’export"
-          icon="💽"
-          disk={exportDisk}
-          segments={[{ key: 'exp', label: 'Vidéos exportées', bytes: overview.exported.bytes, cls: 'exp' }]}
-          note={selectedBytes > 0 && exportFree != null ? <p className={`st-gain ${notEnough ? 'danger' : ''}`}>{notEnough ? `⚠ Pas assez de place pour la sélection (${formatBytes(selectedBytes)})` : `La sélection y prendra ${formatBytes(selectedBytes)}`}</p> : null}
-        />
-        {cloudReady && cloud.limit > 0 && (
+        {cloudReady && cloud.accounts.filter((a) => a.limit > 0).map((a, i) => (
           <DiskGauge
+            key={a.slot}
             title="Google Drive"
             icon="☁"
-            disk={{ root: cloud.email, total: cloud.limit, free: Math.max(0, cloud.limit - cloud.used) }}
-            segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: cloudBytes, cls: 'exp' }]}
-            note={toUpload > 0 ? <p className={`st-gain ${cloudFull ? 'danger' : ''}`}>{cloudFull ? `⚠ Pas assez de place pour la sélection (${formatBytes(toUpload)})` : `La sélection y prendra ${formatBytes(toUpload)}`}</p> : null}
+            disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
+            segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
+            note={i === 0 && toUpload > 0 ? <p className={`st-gain ${cloudFull ? 'danger' : ''}`}>{cloudFull ? `⚠ Pas assez de place pour la sélection (${formatBytes(toUpload)})` : `La sélection prendra ${formatBytes(toUpload)} dans le cloud`}</p> : null}
           />
-        )}
+        ))}
       </div>
 
       <div className="st-tiles">
-        <div className="st-tile"><span>🎬</span><b>{formatBytes(overview.library.bytes)}</b><small>{overview.library.count} vidéos sur le disque</small></div>
-        <div className="st-tile"><span>❤</span><b>{formatBytes(overview.favorites.bytes)}</b><small>{overview.favorites.count} favorites</small></div>
-        <div className="st-tile"><span>📦</span><b>{formatBytes(overview.archived.bytes)}</b><small>{overview.archived.count} archivées</small></div>
-        <div className="st-tile accent"><span>💤</span><b>{formatBytes(candidatesBytes)}</b><small>{candidates.length} peu regardées</small></div>
-        <div className="st-tile"><span>📤</span><b>{formatBytes(overview.exported.bytes)}</b><small>{overview.exported.count} exportées (ailleurs)</small></div>
-        <div className="st-tile" title={overview.trash.path}><span>🗑</span><b>{formatBytes(overview.trash.bytes)}</b><small>{overview.trash.count} fichiers dans a_supprimer</small></div>
-        <div className="st-tile"><span>🖼</span><b>{formatBytes(overview.thumbnails.bytes)}</b><small>miniatures et aperçus</small></div>
-        {overview.orphans.count > 0 && <div className="st-tile warn" title="Fichiers présents dans le dossier des vidéos mais inconnus de l'application"><span>❔</span><b>{formatBytes(overview.orphans.bytes)}</b><small>{overview.orphans.count} fichiers non importés</small></div>}
+        <div className="st-tile"><span>🎬</span><b><CountUp value={overview.library.bytes} format={formatBytes} /></b><small>{overview.library.count} vidéos sur le disque</small></div>
+        <div className="st-tile"><span>❤</span><b><CountUp value={overview.favorites.bytes} format={formatBytes} /></b><small>{overview.favorites.count} favorites</small></div>
+        <div className="st-tile"><span>📦</span><b><CountUp value={overview.archived.bytes} format={formatBytes} /></b><small>{overview.archived.count} archivées</small></div>
+        <div className="st-tile accent"><span>💤</span><b><CountUp value={candidatesBytes} format={formatBytes} /></b><small>{candidates.length} peu regardées</small></div>
+        <div className="st-tile" title={overview.trash.path}><span>🗑</span><b><CountUp value={overview.trash.bytes} format={formatBytes} /></b><small>{overview.trash.count} fichiers dans a_supprimer</small></div>
+        <div className="st-tile"><span>🖼</span><b><CountUp value={overview.thumbnails.bytes} format={formatBytes} /></b><small>miniatures et aperçus</small></div>
+        {overview.orphans.count > 0 && <div className="st-tile warn" title="Fichiers présents dans le dossier des vidéos mais inconnus de l'application"><span>❔</span><b><CountUp value={overview.orphans.bytes} format={formatBytes} /></b><small>{overview.orphans.count} fichiers non importés</small></div>}
         {overview.missing.count > 0 && <div className="st-tile warn"><span>⚠</span><b>{overview.missing.count}</b><small>vidéos sans fichier</small></div>}
       </div>
 
@@ -393,32 +364,15 @@ export default function StorageSection() {
       </div>
 
       <CloudCard status={cloud} onStatus={setCloud} onRefresh={loadCloud} />
+      {cloudReady && <CloudSchedule accounts={cloud.accounts} />}
 
       {/* ---------- Candidates à l'export ---------- */}
       <div className="st-card">
         <div className="st-card-title">
           💤 Peu regardées · à copier ou expédier
           <span className="st-count">{candidates.length} vidéos · {formatBytes(candidatesBytes)}</span>
-          <button type="button" className="st-link" onClick={() => setShowSettings((s) => !s)}>📁 Dossiers</button>
         </div>
         <p className="st-muted" style={{ margin: '0 0 10px' }}>Les vidéos que tu gardes mais regardes peu et qui sont mal notées. <b>Copier</b> les garde sur le PC et dans le cloud ; <b>Expédier</b> les envoie dans le cloud puis les supprime du PC. Leur fiche reste toujours dans l’application.</p>
-
-        {showSettings && (
-          <div className="st-settings">
-            <label>
-              <span>💽 Dossier d’export <small>(sur l’autre disque dur)</small></span>
-              <input value={dirs.exportDir} onChange={(e) => setDirs((d) => ({ ...d, exportDir: e.target.value }))} placeholder="ex. E:\Ar44_export" />
-            </label>
-            <label>
-              <span>📥 Dossier de retour <small>(dépose ici les vidéos à réintégrer)</small></span>
-              <input value={dirs.returnDir} onChange={(e) => setDirs((d) => ({ ...d, returnDir: e.target.value }))} placeholder={overview.settings?.defaultReturnDir} />
-            </label>
-            <div className="st-settings-actions">
-              <span className="st-muted">Vidéos : {overview.settings?.videosDir}</span>
-              <button type="button" className="btn st-btn" onClick={saveDirs}>Enregistrer</button>
-            </div>
-          </div>
-        )}
 
         <div className="st-criteria">
           <div>
@@ -484,6 +438,7 @@ export default function StorageSection() {
           </>
         )}
 
+        {cloudReady && selected.size > 0 && <CloudTarget accounts={cloud.accounts} value={account} onChange={setAccount} />}
         <div className={`st-footer ${selected.size ? 'show' : ''}`}>
           <span><b>{selected.size}</b> sélectionnée{selected.size > 1 ? 's' : ''} · <b>{formatBytes(selectedBytes)}</b></span>
           <button type="button" className="btn-secondary st-btn" onClick={() => setSelected(new Set())}>Désélectionner</button>
@@ -501,24 +456,15 @@ export default function StorageSection() {
             title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive (file d’attente comprise)' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
             onClick={() => shipToCloud([...selected])}
           >🚀 Expédier</button>
-          <button
-            type="button"
-            className="btn-secondary st-btn"
-            disabled={busy || !selected.size || !overview.settings?.exportDir || notEnough}
-            title={!overview.settings?.exportDir ? 'Choisis d’abord le dossier d’export' : undefined}
-            onClick={exportSelected}
-          >💽 Autre disque</button>
         </div>
       </div>
 
       <ExportedVideos
         cloudVideos={cloudVideos}
-        exported={exported}
-        returnDir={overview.settings?.returnDir}
         busy={busy}
         cloudReady={cloudReady}
+        accounts={cloud?.accounts || []}
         onRecover={reintegrate}
-        onRecoverFolder={reintegrateFromReturn}
         onShip={shipToCloud}
         onRemove={removeFromCloud}
       />

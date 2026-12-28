@@ -61,7 +61,7 @@ export default function BulkSelectionToolbar({ videos, selected, setSelected, on
           onClose={() => setShowBulkPlaylist(false)}
         />
       )}
-      <button type="button" className="bulk-toolbar-btn" title="Expédier ou copier dans le cloud, ou déplacer sur l’autre disque" onClick={() => setExporting(true)}>☁️ Exporter</button>
+      <button type="button" className="bulk-toolbar-btn" title="Expédier ou copier dans le cloud" onClick={() => setExporting(true)}>☁️ Exporter</button>
       {exporting && createPortal(<ExportSelectionDialog videos={selectedVideos} onClose={() => setExporting(false)} onDone={() => { setExporting(false); setSelected(new Set()) }} />, document.body)}
       <button
         type="button"

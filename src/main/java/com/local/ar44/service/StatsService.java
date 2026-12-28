@@ -211,7 +211,9 @@ public class StatsService {
                             .filter(Objects::nonNull)
                             .mapToLong(Integer::longValue)
                             .sum();
-                    return point(titlesById.getOrDefault(e.getKey(), "Vidéo #" + e.getKey()), Math.round(seconds / 60.0));
+                    Map<String, Object> row = point(titlesById.getOrDefault(e.getKey(), "Vidéo #" + e.getKey()), Math.round(seconds / 60.0));
+                    if (titlesById.containsKey(e.getKey())) row.put("id", e.getKey()); // pour sa miniature
+                    return row;
                 })
                 .sorted((a, b) -> Long.compare((Long) b.get("value"), (Long) a.get("value")))
                 .limit(8)

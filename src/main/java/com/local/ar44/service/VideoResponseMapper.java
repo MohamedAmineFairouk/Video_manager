@@ -4,6 +4,7 @@ import com.local.ar44.dto.Creator;
 import com.local.ar44.dto.Tag;
 import com.local.ar44.dto.Video;
 import com.local.ar44.dto.VideoResponse;
+import com.local.ar44.repo.TempDownloadRepository;
 import com.local.ar44.repo.VideoWatchLogRepository;
 import org.springframework.stereotype.Component;
 
@@ -15,8 +16,10 @@ import java.util.List;
 public class VideoResponseMapper {
 
     private final VideoWatchLogRepository videoWatchLogRepository;
+    private final TempDownloadRepository tempDownloads;
 
-    public VideoResponseMapper(VideoWatchLogRepository videoWatchLogRepository) {
+    public VideoResponseMapper(VideoWatchLogRepository videoWatchLogRepository, TempDownloadRepository tempDownloads) {
+        this.tempDownloads = tempDownloads;
         this.videoWatchLogRepository = videoWatchLogRepository;
     }
 
@@ -54,6 +57,8 @@ public class VideoResponseMapper {
         response.setComment(video.getComment());
         response.setExported(Boolean.TRUE.equals(video.getExported()));
         response.setCloud(video.isInCloud());
+        response.setTemporary(video.isInCloud() && !Boolean.TRUE.equals(video.getExported())
+                && tempDownloads.existsByVideoIdAndReleasedFalse(video.getId()));
         response.setLastWatchedAt(video.getLastWatchedAt());
         return response;
     }

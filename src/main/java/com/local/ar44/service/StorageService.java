@@ -2,11 +2,17 @@ package com.local.ar44.service;
 
 import com.local.ar44.dto.AppConfig;
 import com.local.ar44.dto.Creator;
+import com.local.ar44.dto.PlaylistItem;
+import com.local.ar44.dto.TempDownload;
 import com.local.ar44.dto.Video;
+import com.local.ar44.repo.PlaylistItemRepository;
+import com.local.ar44.repo.TempDownloadRepository;
 import com.local.ar44.repo.VideoRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -19,6 +25,7 @@ import java.security.MessageDigest;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
@@ -34,8 +41,13 @@ public class StorageService {
     private final AppConfigService appConfigService;
     private static final String GOOGLE_DRIVE = "Google Drive"; // valeur de exportedTo pour une vidéo expédiée
 
-    private final GoogleDriveService drive;
+    private final GoogleDrives drives;
     private final CloudKeyService cloudKeys;
+    private final TransferMeter meter;
+    private final TempDownloadRepository tempDownloads;
+    private final PlaylistItemRepository playlistItems;
+    private final ObjectMapper json;
+    private final AtomicInteger waiting = new AtomicInteger(); // opérations qui attendent la fin d'un envoi
     private final Path videosDir;
     private final Path thumbnailsDir;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -48,13 +60,21 @@ public class StorageService {
 
     public StorageService(VideoRepository videoRepository,
                           AppConfigService appConfigService,
-                          GoogleDriveService drive,
+                          GoogleDrives drives,
                           CloudKeyService cloudKeys,
+                          TransferMeter meter,
+                          TempDownloadRepository tempDownloads,
+                          PlaylistItemRepository playlistItems,
+                          ObjectMapper json,
                           @Value("${app.videos.dir}") String videosDir,
                           @Value("${app.thumbnails.dir}") String thumbnailsDir) {
         this.videoRepository = videoRepository;
         this.appConfigService = appConfigService;
-        this.drive = drive;
+        this.drives = drives;
+        this.meter = meter;
+        this.tempDownloads = tempDownloads;
+        this.playlistItems = playlistItems;
+        this.json = json;
         this.cloudKeys = cloudKeys;
         this.videosDir = Paths.get(videosDir).toAbsolutePath();
         this.thumbnailsDir = Paths.get(thumbnailsDir).toAbsolutePath();
@@ -311,6 +331,8 @@ public class StorageService {
 
     /** Vidéos ayant une copie dans Google Drive, encore sur ce PC ou non. */
     public List<Map<String, Object>> cloudList() {
+        Set<Long> temporary = new HashSet<>();
+        for (TempDownload t : tempDownloads.findAll()) if (!t.isReleased()) temporary.add(t.getVideoId());
         List<Map<String, Object>> list = new ArrayList<>();
         for (Video v : videoRepository.findAll()) {
             if (v.getCloudFileId() == null) continue;
@@ -321,6 +343,8 @@ public class StorageService {
             m.put("sentAt", v.getCloudAt());
             m.put("local", !Boolean.TRUE.equals(v.getExported()) && hasLocalFile(v));
             m.put("outdated", !v.isInCloud());
+            m.put("account", v.cloudSlot());
+            m.put("temporary", temporary.contains(v.getId()));
             list.add(m);
         }
         list.sort(Comparator.comparing(m -> String.valueOf(m.get("sentAt")), Comparator.reverseOrder()));
@@ -384,7 +408,42 @@ public class StorageService {
         return j;
     }
 
-    public synchronized StorageJob startReintegrate(List<Long> ids) {
+    /** Remet des vidéos sur le PC à la demande de l'utilisateur : elles y restent. */
+    public StorageJob startReintegrate(List<Long> ids) {
+        return startReintegrate(ids, null);
+    }
+
+    /**
+     * Télécharge les vidéos d'une playlist (toutes, ou ids) qui ne sont que dans le cloud. Elles quitteront le
+     * PC à la suppression de la playlist, sauf si une autre les a aussi demandées.
+     */
+    public synchronized StorageJob startPlaylistDownload(Long playlistId, List<Long> ids) {
+        List<Video> inPlaylist = playlistItems.findByPlaylistIdOrderByPositionAsc(playlistId).stream().map(PlaylistItem::getVideo)
+                .filter(v -> ids.isEmpty() || ids.contains(v.getId())).toList();
+        List<Long> away = inPlaylist.stream().filter(v -> Boolean.TRUE.equals(v.getExported()) && v.isInCloud()).map(Video::getId).toList();
+        if (away.isEmpty()) throw new IllegalArgumentException("Aucune vidéo de cette playlist n'est à télécharger.");
+        StorageJob j = startReintegrate(away, playlistId);
+        // Déjà là pour une autre playlist : celle-ci en a besoin aussi.
+        inPlaylist.stream().filter(v -> !away.contains(v.getId()) && tempDownloads.existsByVideoIdAndReleasedFalse(v.getId()))
+                .forEach(v -> hold(v.getId(), playlistId));
+        return j;
+    }
+
+    private void hold(Long videoId, Long playlistId) {
+        if (tempDownloads.existsByVideoIdAndPlaylistIdAndReleasedFalse(videoId, playlistId)) return;
+        TempDownload t = new TempDownload();
+        t.setVideoId(videoId);
+        t.setPlaylistId(playlistId);
+        t.setCreatedAt(LocalDateTime.now());
+        tempDownloads.save(t);
+    }
+
+    /** Ces vidéos ne sont plus liées à une playlist : elles restent sur le PC. */
+    public void keepOnPc(List<Long> ids) {
+        ids.forEach(tempDownloads::deleteByVideoId);
+    }
+
+    private synchronized StorageJob startReintegrate(List<Long> ids, Long playlistId) {
         ensureIdle();
         Path ret = returnDir();
         Path export = exportDir();
@@ -426,16 +485,19 @@ public class StorageService {
         } catch (IOException e) {
             throw new IllegalArgumentException("Dossier des vidéos inaccessible : " + e.getMessage());
         }
+        if (playlistId != null) {
+            found.stream().filter(e -> e.getValue().toString().isEmpty()).forEach(e -> hold(e.getKey().getId(), playlistId));
+        }
         StorageJob j = new StorageJob("reintegrate", found.size(), bytes);
         job = j;
-        submit(j, () -> runReintegrate(j, found));
+        submit(j, () -> runReintegrate(j, found, playlistId));
         return j;
     }
 
     /** Supprime la copie du cloud, seulement si la vidéo existe ailleurs (ce PC ou disque d'export). */
     public synchronized StorageJob startCloudRemove(List<Long> ids) {
         ensureIdle();
-        if (!drive.isConnected()) throw new IllegalArgumentException("Connecte d'abord Google Drive.");
+        if (!drives.isConnected()) throw new IllegalArgumentException("Connecte d'abord Google Drive.");
         List<Video> videos = videoRepository.findAllById(ids).stream().filter(v -> v.getCloudFileId() != null).toList();
         if (videos.isEmpty()) throw new IllegalArgumentException("Aucune de ces vidéos n'est dans le cloud.");
         StorageJob j = new StorageJob("cloud-remove", videos.size(), 0);
@@ -444,13 +506,29 @@ public class StorageService {
         return j;
     }
 
-    /** L'opération peut attendre la fin de l'envoi en cours (même fil que CloudQueueService). */
     private void submit(StorageJob j, Runnable task) {
-        executor.submit(() -> {
+        runNext(() -> {
             j.started = true;
             task.run();
         });
     }
+
+    /** Même fil que CloudQueueService : l'envoi en cours se met de côté puis reprend après. */
+    void runNext(Runnable task) {
+        waiting.incrementAndGet();
+        executor.submit(() -> {
+            waiting.decrementAndGet();
+            try {
+                task.run();
+            } catch (RuntimeException e) {
+                log.error("[STORAGE] Opération interrompue", e);
+            }
+        });
+    }
+
+    boolean hasWaiting() { return waiting.get() > 0; }
+
+    boolean isBusy() { return job != null && !job.finished; }
 
     void runLater(Runnable task, long seconds) {
         executor.schedule(task, seconds, TimeUnit.SECONDS);
@@ -491,25 +569,48 @@ public class StorageService {
     }
 
     /** Copie vérifiée (taille et MD5 calculés par Google) ; rien à renvoyer si le cloud a déjà ce contenu. */
-    void copyToCloud(Video v, StorageJob j, long base, Runnable checkCancelled) throws Exception {
+    void copyToCloud(Video v, int account, StorageJob j, Runnable checkCancelled) throws Exception {
+        GoogleDriveService drive = drives.get(account);
         Path source = videosDir.resolve(v.getFileName());
         if (!Files.isRegularFile(source)) throw new IOException("fichier absent du dossier des vidéos");
         long size = Files.size(source);
         long total = CloudCrypto.encryptedSize(size);
-        if (v.isInCloud() && v.getCloudSize() == size && drive.exists(v.getCloudFileId(), total)
+        if (v.isInCloud() && v.cloudSlot() == account && v.getCloudSize() == size && drive.exists(v.getCloudFileId(), total)
                 && sha256(source).equals(v.getCloudSha256())) return;
 
         GoogleDriveService.Uploaded up;
         String sha256, md5;
-        try (CloudCrypto.EncryptingStream in = new CloudCrypto.EncryptingStream(Files.newInputStream(source), size, cloudKeys.key())) {
-            up = drive.upload(in, total, v.getId(), sent -> {
-                j.bytesDone = base + Math.min(size, sent);
-                if (sent < total) checkCancelled.run();
-            });
-            sha256 = HexFormat.of().formatHex(in.sha256());
-            md5 = HexFormat.of().formatHex(in.md5());
+        while (true) {
+            Started old = started(v);
+            if (old != null && old.account() != account) old = null;
+            byte[] key = cloudKeys.key();
+            byte[] salt = old == null ? CloudCrypto.newSalt() : HexFormat.of().parseHex(old.salt());
+            long modified = Files.getLastModifiedTime(source).toMillis();
+            String keyId = HexFormat.of().formatHex(CloudCrypto.fingerprint(key));
+            String[] session = {old == null ? null : old.session()};
+            try (CloudCrypto.EncryptingStream in = new CloudCrypto.EncryptingStream(Files.newInputStream(source), size, key, salt)) {
+                up = drive.upload(in, total, v.getId(), sent -> {
+                    j.bytesDone = Math.min(size, sent);
+                    noteStarted(v, new Started(account, v.getFileName(), size, modified, keyId, HexFormat.of().formatHex(salt), session[0], j.bytesDone));
+                    if (sent < total) checkCancelled.run();
+                }, session[0], s -> session[0] = s);
+                sha256 = HexFormat.of().formatHex(in.sha256());
+                md5 = HexFormat.of().formatHex(in.md5());
+                forgetStarted(v.getId());
+                break;
+            } catch (PausedException | GoogleDriveService.OfflineException e) {
+                throw e; // reprendra là où il en est
+            } catch (GoogleDriveService.SessionExpired e) {
+                forgetStarted(v.getId());
+                if (old == null) throw e;
+                j.bytesDone = 0;
+            } catch (Exception e) {
+                if (!(e instanceof GoogleDriveService.DriveException d && d.status == 401)) forgetStarted(v.getId());
+                throw e;
+            }
         }
         String previous;
+        int previousAccount;
         try {
             if (up.id().isEmpty() || up.size() != total || !md5.equalsIgnoreCase(up.md5())) {
                 throw new IOException("le fichier reçu par Google est différent");
@@ -517,6 +618,8 @@ public class StorageService {
             Video fresh = videoRepository.findById(v.getId()).orElseThrow(() -> new IOException("vidéo supprimée pendant l'envoi"));
             if (!v.getFileName().equals(fresh.getFileName())) throw new IOException("fichier remplacé pendant l'envoi");
             previous = fresh.getCloudFileId();
+            previousAccount = fresh.cloudSlot();
+            fresh.setCloudAccount(account);
             fresh.setCloudFileId(up.id());
             fresh.setCloudSha256(sha256);
             fresh.setCloudSize(size);
@@ -524,10 +627,62 @@ public class StorageService {
             fresh.setCloudForFile(fresh.getFileName());
             videoRepository.save(fresh);
         } catch (Exception e) {
-            discardCloudFile(up.id());
+            discardCloudFile(account, up.id());
             throw e;
         }
-        discardCloudFile(previous); // ancienne version, remplacée
+        discardCloudFile(previousAccount, previous); // ancienne version, remplacée
+    }
+
+    /** L'envoi laisse passer autre chose, ou attend son heure ; il reprendra au même endroit. */
+    static class PausedException extends RuntimeException {}
+
+    /**
+     * Envoi commencé, noté dans cloud/envoi_ID.json pour reprendre même après un redémarrage. Le sel redonne le
+     * même contenu chiffré : il ne ressert que si le fichier n'a pas changé (nom, taille, date).
+     */
+    private record Started(int account, String fileName, long size, long modified, String keyId, String salt, String session, long sent) {}
+
+    private Path startedFile(Long id) { return drives.dir().resolve("envoi_" + id + ".json"); }
+
+    private Started started(Video v) {
+        Path file = startedFile(v.getId());
+        if (!Files.isRegularFile(file)) return null;
+        try {
+            Started s = json.readValue(Files.readAllBytes(file), Started.class);
+            Path source = videosDir.resolve(v.getFileName());
+            boolean same = s.session() != null && s.fileName().equals(v.getFileName()) && s.size() == Files.size(source)
+                    && s.modified() == Files.getLastModifiedTime(source).toMillis()
+                    && s.keyId().equals(HexFormat.of().formatHex(CloudCrypto.fingerprint(cloudKeys.key())));
+            if (same) return s;
+        } catch (Exception e) {
+            log.warn("[CLOUD] Envoi commencé de {} illisible, recommencé : {}", v.getId(), e.getMessage());
+        }
+        forgetStarted(v.getId());
+        return null;
+    }
+
+    private void noteStarted(Video v, Started s) {
+        try {
+            Path tmp = drives.dir().resolve("envoi_" + v.getId() + ".tmp");
+            Files.write(tmp, json.writeValueAsBytes(s));
+            Files.move(tmp, startedFile(v.getId()), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            log.warn("[CLOUD] Avancement de {} non noté : {}", v.getId(), e.getMessage());
+        }
+    }
+
+    void forgetStarted(Long id) {
+        try {
+            Files.deleteIfExists(startedFile(id));
+        } catch (IOException e) {
+            log.warn("[CLOUD] {} non supprimé : {}", startedFile(id), e.getMessage());
+        }
+    }
+
+    /** Compte et octets déjà reçus d'un envoi interrompu, ou null. */
+    long[] startedUpload(Video v) {
+        Started s = v.getFileName() == null ? null : started(v);
+        return s == null ? null : new long[]{s.account(), s.sent()};
     }
 
     /** Fin d'une expédition. Si le fichier ne peut pas être supprimé, la vidéo reste sur le PC et dans le cloud. */
@@ -555,16 +710,18 @@ public class StorageService {
             try {
                 if (v.getCloudFileId() == null) throw new IOException("elle n'est plus dans le cloud");
                 checkOtherCopy(v);
-                drive.delete(v.getCloudFileId());
+                drives.of(v).delete(v.getCloudFileId());
                 Video fresh = videoRepository.findById(v.getId()).orElse(null);
                 if (fresh != null) {
                     fresh.setCloudFileId(null);
+                    fresh.setCloudAccount(null);
                     fresh.setCloudSha256(null);
                     fresh.setCloudSize(null);
                     fresh.setCloudAt(null);
                     fresh.setCloudForFile(null);
                     videoRepository.save(fresh);
                 }
+                tempDownloads.deleteByVideoId(v.getId()); // plus que sur le PC : elle y reste
                 j.ok++;
                 log.warn("[CLOUD] Vidéo {} supprimée de Google Drive", v.getId());
             } catch (Exception e) {
@@ -594,10 +751,10 @@ public class StorageService {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private void discardCloudFile(String id) {
+    private void discardCloudFile(int account, String id) {
         if (id == null || id.isEmpty()) return;
         try {
-            drive.delete(id);
+            drives.get(account).delete(id);
         } catch (IOException e) {
             log.warn("[CLOUD] Fichier inutile {} non supprimé de Google Drive : {}", id, e.getMessage());
         }
@@ -613,7 +770,7 @@ public class StorageService {
         Path part = target.resolveSibling(target.getFileName() + ".part");
         try {
             byte[] sha;
-            try (InputStream in = drive.download(v.getCloudFileId(), CloudCrypto.encryptedSize(size));
+            try (InputStream in = drives.of(v).download(v.getCloudFileId(), CloudCrypto.encryptedSize(size));
                  java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(part, StandardOpenOption.CREATE,
                          StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
                 sha = CloudCrypto.decrypt(in, java.nio.channels.Channels.newOutputStream(channel), cloudKeys.key(), n -> j.bytesDone = base + n);
@@ -623,6 +780,10 @@ public class StorageService {
                 throw new IOException("le fichier récupéré est différent de l'original");
             }
             Files.move(part, target, StandardCopyOption.ATOMIC_MOVE);
+            meter.file(false, v.cloudSlot(), true);
+        } catch (Exception e) {
+            meter.file(false, v.cloudSlot(), false);
+            throw e;
         } finally {
             Files.deleteIfExists(part);
         }
@@ -637,16 +798,23 @@ public class StorageService {
         videoRepository.save(fresh);
     }
 
-    private void runReintegrate(StorageJob j, List<Map.Entry<Video, Path>> found) {
+    private void runReintegrate(StorageJob j, List<Map.Entry<Video, Path>> found, Long playlistId) {
         for (Map.Entry<Video, Path> e : found) {
             Video v = e.getKey();
             j.current = v.getTitle();
             Path target = videosDir.resolve(v.getFileName());
+            boolean fromCloud = e.getValue().toString().isEmpty();
+            // Playlist supprimée entre-temps : plus la peine.
+            if (playlistId != null && fromCloud && !tempDownloads.existsByVideoIdAndPlaylistIdAndReleasedFalse(v.getId(), playlistId)) {
+                j.done++;
+                continue;
+            }
             try {
                 // La copie du cloud est gardée : elle se supprime à part.
-                if (e.getValue().toString().isEmpty()) downloadFromCloud(v, target, j);
+                if (fromCloud) downloadFromCloud(v, target, j);
                 else if (!e.getValue().equals(target)) moveFile(e.getValue(), target, j);
                 markLocal(v);
+                if (playlistId == null) tempDownloads.deleteByVideoId(v.getId());
                 j.ok++;
                 log.info("[STORAGE] Réintégrée : {}", v.getId());
             } catch (Exception ex) {

@@ -42,7 +42,8 @@ function ArchivedBadge({ archived }) {
   return <span className="archived-badge" title="Vidéo archivée">📦</span>
 }
 
-function ExportedBadge({ exported, cloud }) {
+function ExportedBadge({ exported, cloud, temporary }) {
+  if (temporary && !exported) return <span className="exported-badge" title="Téléchargée pour une playlist : elle quittera le PC quand la playlist sera supprimée">⏳ Temporaire</span>
   if (!exported) return cloud ? <span className="exported-badge" title="Sur ce PC, avec une copie dans Google Drive">☁ + PC</span> : null
   if (cloud) return <span className="exported-badge" title="Dans Google Drive : ouvre-la pour la récupérer">☁ Cloud</span>
   return <span className="exported-badge" title="Fichier exporté sur un autre disque : réintègre-le depuis la page Stockage">📤 Exportée</span>
@@ -205,7 +206,7 @@ const VideoCard = forwardRef(function VideoCard({
             <DurationText durationMs={video.durationMs} />
             <ViewCount count={video.viewCount} />
             <ArchivedBadge archived={video.archived} />
-            <ExportedBadge exported={video.exported} cloud={video.cloud} />
+            <ExportedBadge exported={video.exported} cloud={video.cloud} temporary={video.temporary} />
           </div>
         </div>
         <div className="video-list-actions">
@@ -292,7 +293,7 @@ const VideoCard = forwardRef(function VideoCard({
           <LevelStars level={video.sourceIndex} />
           <ViewCount count={video.viewCount} />
           <ArchivedBadge archived={video.archived} />
-          <ExportedBadge exported={video.exported} cloud={video.cloud} />
+          <ExportedBadge exported={video.exported} cloud={video.cloud} temporary={video.temporary} />
         </div>
       </div>
       <div className="video-duration" style={topRightAction ? { top: 32 } : undefined}>{formatDuration(video.durationMs)}</div>

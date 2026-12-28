@@ -21,6 +21,10 @@ public interface VideoRepository extends JpaRepository<Video, Long> {
     List<Video> findByArchivedTrue();
     boolean existsByCloudFileIdIsNotNull();
 
+    /** { compte (null = le premier), nombre, octets } des vidéos du cloud. */
+    @Query("select v.cloudAccount, count(v), sum(v.cloudSize) from Video v where v.cloudFileId is not null group by v.cloudAccount")
+    List<Object[]> countByCloudAccount();
+
     /** { createdAt, exported, exportedAt } de chaque vidéo, sans charger les fiches (courbe des statistiques). */
     @Query("select v.createdAt, v.exported, v.exportedAt from Video v")
     List<Object[]> findProgressRows();

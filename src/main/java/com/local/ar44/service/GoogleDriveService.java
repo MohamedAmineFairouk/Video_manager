@@ -4,8 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.stereotype.Service;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,20 +19,21 @@ import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
 /**
- * Accès à Google Drive par son API web, limité aux fichiers créés par l'application (portée drive.file).
+ * Accès à un compte Google Drive par son API web, limité aux fichiers créés par l'application (portée
+ * drive.file). Un objet par compte, créé par {@link GoogleDrives}.
  *
  * Dossier « cloud » (à côté du jar) : client_secret*.json, le fichier d'identification téléchargé par
- * l'utilisateur depuis Google Cloud ; google_token.json, l'autorisation obtenue à la connexion.
+ * l'utilisateur depuis Google Cloud (commun à tous les comptes) ; google_token.json (puis google_token_2.json…),
+ * l'autorisation obtenue à la connexion ; google_compte_N.txt, l'adresse du compte, gardée après déconnexion.
  */
-@Service
 public class GoogleDriveService {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleDriveService.class);
     private static final String SCOPE = "https://www.googleapis.com/auth/drive.file";
-    private static final String TOKEN_FILE = "google_token.json";
     private static final int CHUNK = 8 * 1024 * 1024; // multiple de 256 Ko, exigé par Google
     private static final int MAX_ATTEMPTS = 6;
 
@@ -44,13 +43,29 @@ public class GoogleDriveService {
         DriveException(int status, String message) { super(message); this.status = status; }
     }
 
+    /** Google est injoignable : l'opération pourra reprendre plus tard. */
+    public static class OfflineException extends IOException {
+        OfflineException(String message, Throwable cause) { super(message, cause); }
+    }
+
+    /** Google a oublié cet envoi (session expirée) : il faut le recommencer. */
+    public static class SessionExpired extends IOException {
+        SessionExpired() { super("Google a oublié l'envoi commencé"); }
+    }
+
     public record Uploaded(String id, String md5, long size) {}
     public record Account(String email, long used, long limit) {
+        /** Part occupée, de 0 à 1 : sert à choisir le compte le moins chargé. */
+        public double load() { return limit <= 0 ? 0 : (double) used / limit; }
+
         public long free() { return limit <= 0 ? Long.MAX_VALUE : Math.max(0, limit - used); }
     }
     private record Client(String id, String secret) {}
-    private record PendingAuth(String state, String verifier, String redirect, long createdAt) {}
+    record PendingAuth(String state, String verifier, String redirect, long createdAt) {}
 
+    private final int slot;
+    private final String tokenFile;
+    private final TransferMeter meter;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
     private final ObjectMapper json;
     private final Path dir;
@@ -60,18 +75,15 @@ public class GoogleDriveService {
     private final String tokenUrl;
     private final long retryDelayMs;
 
-    private volatile PendingAuth pending;
     private volatile String accessToken;
     private volatile long accessExpiresAt;
     private volatile String folderId;
 
-    public GoogleDriveService(ObjectMapper json,
-                              @Value("${app.cloud.dir}") String dir,
-                              @Value("${app.cloud.folder}") String folderName,
-                              @Value("${app.cloud.google.api:https://www.googleapis.com}") String apiBase,
-                              @Value("${app.cloud.google.auth:https://accounts.google.com/o/oauth2/v2/auth}") String authUrl,
-                              @Value("${app.cloud.google.token:https://oauth2.googleapis.com/token}") String tokenUrl,
-                              @Value("${app.cloud.retry-delay-ms:1500}") long retryDelayMs) {
+    GoogleDriveService(int slot, TransferMeter meter, ObjectMapper json, String dir, String folderName,
+                       String apiBase, String authUrl, String tokenUrl, long retryDelayMs) {
+        this.slot = slot;
+        this.tokenFile = slot == 1 ? "google_token.json" : "google_token_" + slot + ".json";
+        this.meter = meter;
         this.json = json;
         this.dir = Paths.get(dir).toAbsolutePath().normalize();
         this.folderName = folderName;
@@ -83,11 +95,38 @@ public class GoogleDriveService {
 
     public Path dir() { return dir; }
 
+    public int slot() { return slot; }
+
+    private Path emailFile() { return dir.resolve("google_compte_" + slot + ".txt"); }
+
+    /** Adresse du compte, même déconnecté ; null si elle n'a jamais été lue. */
+    public String email() {
+        try {
+            return Files.isRegularFile(emailFile()) ? Files.readString(emailFile()).trim() : null;
+        } catch (IOException e) {
+            return null;
+        }
+    }
+
+    private void rememberEmail(String email) {
+        if (email.isEmpty() || email.equals(email())) return;
+        try {
+            Files.writeString(emailFile(), email);
+        } catch (IOException e) {
+            log.warn("[CLOUD] Adresse du compte {} non notée : {}", slot, e.getMessage());
+        }
+    }
+
+    public String label() {
+        String email = email();
+        return email == null ? "Google Drive " + slot : email;
+    }
+
     // ------------------------------------------------------------------ connexion
 
     public boolean hasClient() { return findClientFile() != null; }
 
-    public boolean isConnected() { return Files.isRegularFile(dir.resolve(TOKEN_FILE)); }
+    public boolean isConnected() { return Files.isRegularFile(dir.resolve(tokenFile)); }
 
     private Path findClientFile() {
         if (!Files.isDirectory(dir)) return null;
@@ -109,28 +148,25 @@ public class GoogleDriveService {
     }
 
     /** Adresse de la page d'autorisation Google à ouvrir dans le navigateur. */
-    public String startAuth(int port) throws IOException {
+    String authPage(PendingAuth p) throws IOException {
         Client client = client();
-        String redirect = "http://127.0.0.1:" + port + "/api/cloud/oauth/callback";
-        PendingAuth p = new PendingAuth(random(), random(), redirect, System.currentTimeMillis());
-        pending = p;
         try {
             byte[] challenge = MessageDigest.getInstance("SHA-256").digest(p.verifier().getBytes(StandardCharsets.US_ASCII));
             return authUrl + "?" + form(Map.of(
-                    "client_id", client.id(), "redirect_uri", redirect, "response_type", "code", "scope", SCOPE,
-                    "access_type", "offline", "prompt", "consent", "state", p.state(),
+                    "client_id", client.id(), "redirect_uri", p.redirect(), "response_type", "code", "scope", SCOPE,
+                    "access_type", "offline", "prompt", "select_account consent", "state", p.state(),
                     "code_challenge", b64(challenge), "code_challenge_method", "S256"));
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
     }
 
-    public synchronized void finishAuth(String state, String code) throws IOException {
-        PendingAuth p = pending;
-        if (p == null || state == null || !p.state().equals(state) || System.currentTimeMillis() - p.createdAt() > 15 * 60_000L) {
-            throw new IOException("demande de connexion expirée : recommence depuis l'application");
-        }
-        pending = null;
+    static PendingAuth newAuth(int port) {
+        return new PendingAuth(random(), random(), "http://127.0.0.1:" + port + "/api/cloud/oauth/callback", System.currentTimeMillis());
+    }
+
+    /** Échange le code reçu de Google contre un accès durable. */
+    JsonNode exchange(PendingAuth p, String code) throws IOException {
         Client client = client();
         JsonNode token = tokenRequest(Map.of("grant_type", "authorization_code", "code", code, "client_id", client.id(),
                 "client_secret", client.secret(), "redirect_uri", p.redirect(), "code_verifier", p.verifier()));
@@ -139,17 +175,30 @@ public class GoogleDriveService {
         if (!Arrays.asList(token.path("scope").asText("").split(" ")).contains(SCOPE)) {
             throw new IOException("l'accès à Drive n'a pas été coché sur la page Google");
         }
+        return token;
+    }
+
+    /** Adresse du compte qui vient d'autoriser l'application. */
+    String emailOf(JsonNode token) throws IOException {
+        HttpResponse<byte[]> r = send(HttpRequest.newBuilder(URI.create(apiBase + "/drive/v3/about?fields=user(emailAddress)"))
+                .timeout(Duration.ofSeconds(60)).header("Authorization", "Bearer " + token.path("access_token").asText()).build());
+        if (r.statusCode() != 200) throw error(r.statusCode(), r.body());
+        return json.readTree(r.body()).path("user").path("emailAddress").asText("");
+    }
+
+    synchronized void adopt(JsonNode token, String email) throws IOException {
         Files.createDirectories(dir);
-        Path tmp = dir.resolve(TOKEN_FILE + ".tmp");
-        Files.write(tmp, json.writeValueAsBytes(Map.of("refresh_token", refresh)));
-        Files.move(tmp, dir.resolve(TOKEN_FILE), StandardCopyOption.REPLACE_EXISTING);
+        Path tmp = dir.resolve(tokenFile + ".tmp");
+        Files.write(tmp, json.writeValueAsBytes(Map.of("refresh_token", token.path("refresh_token").asText())));
+        Files.move(tmp, dir.resolve(tokenFile), StandardCopyOption.REPLACE_EXISTING);
+        rememberEmail(email);
         folderId = null;
         useToken(token);
     }
 
     /** Oublie l'autorisation sur ce PC (les fichiers du cloud ne sont pas touchés). */
     public synchronized void disconnect() throws IOException {
-        Files.deleteIfExists(dir.resolve(TOKEN_FILE));
+        Files.deleteIfExists(dir.resolve(tokenFile));
         accessToken = null;
         folderId = null;
     }
@@ -161,8 +210,8 @@ public class GoogleDriveService {
 
     private synchronized String token(boolean renew) throws IOException {
         if (!renew && accessToken != null && System.currentTimeMillis() < accessExpiresAt) return accessToken;
-        if (!isConnected()) throw new DriveException(401, "Google Drive n'est pas connecté");
-        String refresh = json.readTree(Files.readAllBytes(dir.resolve(TOKEN_FILE))).path("refresh_token").asText();
+        if (!isConnected()) throw new DriveException(401, "le compte " + label() + " n'est pas connecté");
+        String refresh = json.readTree(Files.readAllBytes(dir.resolve(tokenFile))).path("refresh_token").asText();
         Client client = client();
         useToken(tokenRequest(Map.of("grant_type", "refresh_token", "refresh_token", refresh,
                 "client_id", client.id(), "client_secret", client.secret())));
@@ -198,7 +247,11 @@ public class GoogleDriveService {
 
     /** Le délai couvre toute la réponse, contenu compris : une connexion figée ne bloque pas la tâche. */
     private HttpResponse<byte[]> send(HttpRequest request) throws IOException {
-        CompletableFuture<HttpResponse<byte[]>> f = http.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+        return send(request, HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private HttpResponse<byte[]> send(HttpRequest request, HttpResponse.BodyHandler<byte[]> handler) throws IOException {
+        CompletableFuture<HttpResponse<byte[]>> f = http.sendAsync(request, handler);
         try {
             return f.get(request.timeout().orElse(Duration.ofSeconds(60)).toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
@@ -219,10 +272,11 @@ public class GoogleDriveService {
 
     /** Requête courte, réessayée si Google est momentanément indisponible ou demande de ralentir. */
     private HttpResponse<byte[]> call(String method, String url, Object body, Map<String, String> headers) throws IOException {
-        return call(method, url, body, headers, Duration.ofSeconds(60));
+        return call(method, url, body, headers, Duration.ofSeconds(60), HttpResponse.BodyHandlers.ofByteArray());
     }
 
-    private HttpResponse<byte[]> call(String method, String url, Object body, Map<String, String> headers, Duration timeout) throws IOException {
+    private HttpResponse<byte[]> call(String method, String url, Object body, Map<String, String> headers, Duration timeout,
+                                      HttpResponse.BodyHandler<byte[]> handler) throws IOException {
         byte[] payload = body == null ? null : json.writeValueAsBytes(body);
         IOException last = null;
         boolean renew = false;
@@ -232,7 +286,7 @@ public class GoogleDriveService {
                 if (payload != null) b.header("Content-Type", "application/json; charset=UTF-8");
                 headers.forEach(b::header);
                 b.method(method, payload == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(payload));
-                HttpResponse<byte[]> r = send(b.build());
+                HttpResponse<byte[]> r = send(b.build(), handler);
                 if (r.statusCode() < 300) return r;
                 if (r.statusCode() == 401 && !renew) { renew = true; continue; }
                 last = error(r.statusCode(), r.body());
@@ -266,8 +320,8 @@ public class GoogleDriveService {
     }
 
     private static IOException offline(IOException cause) {
-        if (cause instanceof DriveException) return cause;
-        return new IOException("Google Drive injoignable (connexion Internet ?)", cause);
+        if (cause instanceof DriveException) return new OfflineException(cause.getMessage(), cause); // panne ou trop de demandes
+        return new OfflineException("Google Drive injoignable (connexion Internet ?)", cause);
     }
 
     private void pause(int attempt) throws IOException {
@@ -284,7 +338,9 @@ public class GoogleDriveService {
     public Account account() throws IOException {
         JsonNode n = json.readTree(call("GET", apiBase + "/drive/v3/about?fields=user(emailAddress),storageQuota", null, Map.of()).body());
         JsonNode q = n.path("storageQuota");
-        return new Account(n.path("user").path("emailAddress").asText(""), q.path("usage").asLong(), q.path("limit").asLong());
+        String email = n.path("user").path("emailAddress").asText("");
+        rememberEmail(email);
+        return new Account(email, q.path("usage").asLong(), q.path("limit").asLong());
     }
 
     private String folder() throws IOException {
@@ -303,15 +359,33 @@ public class GoogleDriveService {
     /**
      * Envoie un flux de taille connue en plusieurs morceaux. Après une coupure, on demande à Google où il en
      * est et on repart de là. Le nom est aléatoire ; seul l'id de la fiche est noté, dans une propriété privée.
+     * resume : adresse d'un envoi commencé plus tôt avec exactement le même contenu, ou null. onSession reçoit
+     * l'adresse d'un nouvel envoi. Un progress qui lève une exception arrête l'envoi, qui reste reprenable.
      */
-    public Uploaded upload(InputStream data, long total, Long videoId, LongConsumer progress) throws IOException {
+    public Uploaded upload(InputStream data, long total, Long videoId, LongConsumer progress,
+                           String resume, Consumer<String> onSession) throws IOException {
+        if (resume != null) {
+            Progress p = progressOf(resume, total);
+            // Relu et rechiffré sans être envoyé : les empreintes portent sur tout le fichier.
+            byte[] buffer = new byte[1024 * 1024];
+            for (long left = p.received(); left > 0; ) {
+                int n = data.read(buffer, 0, (int) Math.min(buffer.length, left));
+                if (n < 0) throw new IOException("envoi incomplet");
+                left -= n;
+                if (left == 0 || (left / buffer.length) % 32 == 0) progress.accept(p.received());
+            }
+            return p.finished() != null ? p.finished() : send(data, resume, p.received(), total, progress);
+        }
         Map<String, Object> meta = Map.of("name", UUID.randomUUID() + ".bin", "parents", List.of(folder()),
                 "appProperties", Map.of("ar44Id", String.valueOf(videoId)));
         String session = call("POST", apiBase + "/upload/drive/v3/files?uploadType=resumable&fields=id,md5Checksum,size", meta,
                 Map.of("X-Upload-Content-Type", "application/octet-stream", "X-Upload-Content-Length", String.valueOf(total)))
                 .headers().firstValue("Location").orElseThrow(() -> new IOException("Google n'a pas ouvert l'envoi"));
+        onSession.accept(session);
+        return send(data, session, 0, total, progress);
+    }
 
-        long start = 0;
+    private Uploaded send(InputStream data, String session, long start, long total, LongConsumer progress) throws IOException {
         while (true) {
             byte[] chunk = data.readNBytes((int) Math.min(CHUNK, total - start));
             if (chunk.length == 0) throw new IOException("envoi incomplet");
@@ -321,6 +395,8 @@ public class GoogleDriveService {
             while (sent < chunk.length) {
                 HttpResponse<byte[]> r = null;
                 IOException problem = null;
+                int already = sent;
+                long took = 0;
                 try {
                     HttpRequest.Builder b = request(session, false);
                     if (ask) {
@@ -329,25 +405,31 @@ public class GoogleDriveService {
                         long from = start + sent;
                         b.timeout(Duration.ofMinutes(20))
                                 .header("Content-Range", "bytes " + from + "-" + (start + chunk.length - 1) + "/" + total)
-                                .PUT(HttpRequest.BodyPublishers.ofByteArray(chunk, sent, chunk.length - sent));
+                                .PUT(HttpRequest.BodyPublishers.fromPublisher(
+                                        HttpRequest.BodyPublishers.ofInputStream(() -> meter.uploading(chunk, already)), chunk.length - already));
                     }
+                    long t0 = System.nanoTime();
                     r = send(b.build());
+                    took = (System.nanoTime() - t0) / 1_000_000;
                 } catch (DriveException e) {
                     throw e;
                 } catch (IOException e) {
                     problem = e;
                 }
+                if (r != null && (r.statusCode() == 404 || r.statusCode() == 410)) throw new SessionExpired();
                 if (r != null && (r.statusCode() == 200 || r.statusCode() == 201)) {
+                    if (!ask) meter.chunk(true, slot, chunk.length - already, took);
                     progress.accept(total);
-                    JsonNode n = json.readTree(r.body());
-                    return new Uploaded(n.path("id").asText(), n.path("md5Checksum").asText(), n.path("size").asLong(-1));
+                    return uploaded(r);
                 }
                 if (r != null && r.statusCode() == 308) {
-                    // « Range: bytes=0-N » : N est le dernier octet reçu.
-                    long received = r.headers().firstValue("Range").map(v -> Long.parseLong(v.substring(v.indexOf('-') + 1).trim()) + 1).orElse(0L);
+                    long received = received(r);
                     if (received < start || received > start + chunk.length) throw new IOException("reprise de l'envoi impossible");
                     int now = (int) (received - start);
-                    if (now > sent) failures = 0;
+                    if (now > sent) {
+                        failures = 0;
+                        if (!ask) meter.chunk(true, slot, now - sent, took);
+                    }
                     else if (!ask && ++failures >= MAX_ATTEMPTS) throw new IOException("l'envoi n'avance plus");
                     sent = now;
                     ask = false;
@@ -368,6 +450,42 @@ public class GoogleDriveService {
         }
     }
 
+    private Uploaded uploaded(HttpResponse<byte[]> r) throws IOException {
+        JsonNode n = json.readTree(r.body());
+        return new Uploaded(n.path("id").asText(), n.path("md5Checksum").asText(), n.path("size").asLong(-1));
+    }
+
+    /** Où en est un envoi commencé plus tôt : octets reçus, et le fichier s'il était en fait terminé. */
+    private record Progress(long received, Uploaded finished) {}
+
+    private Progress progressOf(String session, long total) throws IOException {
+        IOException last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            try {
+                HttpResponse<byte[]> r = send(request(session, false).timeout(Duration.ofSeconds(60))
+                        .header("Content-Range", "bytes */" + total).PUT(HttpRequest.BodyPublishers.noBody()).build());
+                int status = r.statusCode();
+                if (status == 200 || status == 201) return new Progress(total, uploaded(r));
+                if (status == 308) return new Progress(received(r), null);
+                if (status == 404 || status == 410) throw new SessionExpired();
+                last = error(status, r.body());
+                if (status == 401 && attempt == 1) token(true);
+                else if (!retryable(status, r.body())) throw last;
+            } catch (DriveException | SessionExpired e) {
+                throw e;
+            } catch (IOException e) {
+                last = e;
+            }
+            pause(attempt);
+        }
+        throw offline(last);
+    }
+
+    /** « Range: bytes=0-N » : N est le dernier octet reçu. */
+    private static long received(HttpResponse<byte[]> r) {
+        return r.headers().firstValue("Range").map(v -> Long.parseLong(v.substring(v.indexOf('-') + 1).trim()) + 1).orElse(0L);
+    }
+
     /** Contenu d'un fichier, lu par morceaux ; un morceau coupé est redemandé. */
     public InputStream download(String id, long total) {
         return new InputStream() {
@@ -377,8 +495,10 @@ public class GoogleDriveService {
 
             private void fetch() throws IOException {
                 long end = Math.min(total, next + CHUNK) - 1;
+                long t0 = System.nanoTime();
                 chunk = call("GET", apiBase + "/drive/v3/files/" + id + "?alt=media", null, Map.of("Range", "bytes=" + next + "-" + end),
-                        Duration.ofMinutes(20)).body();
+                        Duration.ofMinutes(20), meter.downloading()).body();
+                meter.chunk(false, slot, chunk.length, (System.nanoTime() - t0) / 1_000_000);
                 if (chunk.length != end - next + 1) throw new IOException("fichier du cloud incomplet");
                 next = end + 1;
                 at = 0;

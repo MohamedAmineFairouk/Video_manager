@@ -14,9 +14,12 @@ import './styles/storage.css'
 import './styles/newvideos.css'
 import './styles/polish.css'
 import './styles/filters.css'
+import './styles/dash.css'
+import { followPointer } from './fx'
 import Toaster from './components/Toaster'
 
 applyTheme(savedTheme())
+followPointer()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

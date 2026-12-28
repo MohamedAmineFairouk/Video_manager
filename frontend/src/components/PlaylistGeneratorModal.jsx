@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { api, thumbnailUrl } from '../api/client'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
-import { isOnlyInCloud, recoverVideos } from '../storageJob'
+import { downloadForPlaylist, isOnlyInCloud, recoverVideos } from '../storageJob'
 
 // Générateur de playlist aléatoire : une suite ordonnée d'étapes (un tag + un nombre de vidéos),
 // avec un tirage pondéré qui favorise les vidéos peu vues tout en gardant de bonnes étoiles.
@@ -197,7 +197,7 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
       await Promise.all(ids.map((id) => api.post(`/playlists/${created.id}/videos`, { videoId: id })))
       await api.post(`/playlists/${created.id}/reorder`, ids) // ajouts en parallèle : on fixe l'ordre ensuite
       toast.success('Playlist générée', { icon: '🎲', detail: `« ${finalName} » · ${ids.length} vidéos` })
-      if (download) recoverVideos(allPicked)
+      if (download) downloadForPlaylist(allPicked, created.id)
       onCreated(created)
     } catch (e) {
       toast.error('La génération a échoué', { detail: e.message })

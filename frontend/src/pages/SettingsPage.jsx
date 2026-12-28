@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Sidebar from '../components/Sidebar'
 import PageHeader from '../components/PageHeader'
 import PinInput from '../components/PinInput'
+import { PageHero } from '../components/Dash'
 import { api } from '../api/client'
 import { THEMES, applyTheme, savedTheme } from '../themes'
 import { toast } from '../toast'
@@ -20,8 +21,7 @@ function ThemePicker() {
   }
 
   return (
-    <div className="host-box theme-picker">
-      <div className="theme-grid">
+    <div className="theme-grid">
         {THEMES.map((t) => (
           <button
             key={t.id}
@@ -29,17 +29,23 @@ function ThemePicker() {
             className={`theme-card ${t.id === current ? 'active' : ''}`}
             onClick={() => choose(t.id)}
           >
-            <span className="theme-swatches">
-              {t.swatches.map((c, i) => <span key={i} style={{ background: c }} />)}
+            {/* Aperçu de l'application dans ces couleurs. */}
+            <span className="theme-preview" aria-hidden="true" style={{ '--t0': t.swatches[0], '--t1': t.swatches[1], '--t2': t.swatches[2], '--t3': t.swatches[3], '--t4': t.swatches[4] }}>
+              <i /><span><b /><u /><u /><u /></span>
             </span>
             <span className="theme-name">{t.name}</span>
             {t.id === current && <span className="theme-check">✔</span>}
           </button>
         ))}
-      </div>
     </div>
   )
 }
+
+const PIN_STEPS = [
+  { key: 'current', label: 'Actuel', help: 'Entre ton code PIN actuel.' },
+  { key: 'new', label: 'Nouveau', help: 'Choisis un nouveau code à 4 chiffres.' },
+  { key: 'confirm', label: 'Confirmer', help: 'Confirme le nouveau code.' },
+]
 
 /** Thème et code PIN. */
 export default function SettingsPage() {
@@ -49,6 +55,8 @@ export default function SettingsPage() {
   const [newPinValue, setNewPinValue] = useState('')
   const [pinChangeStatus, setPinChangeStatus] = useState('')
   const [pinChangeBusy, setPinChangeBusy] = useState(false)
+
+  const stepIndex = PIN_STEPS.findIndex((p) => p.key === pinChangeStep)
 
   const resetPinChangeFlow = () => {
     setPinChangeStep('current')
@@ -95,26 +103,23 @@ export default function SettingsPage() {
   return (
     <div className="app">
       <Sidebar />
-      <main className="content">
+      <main className="content dash">
         <PageHeader />
-        <div className="stats-page-header">
-          <h1 className="page-title" style={{ margin: 0 }}>Réglages</h1>
-        </div>
-        <p className="page-subtitle">Apparence et sécurité</p>
+        <PageHero icon="⚙️" title="Réglages" subtitle="Apparence et sécurité" />
 
-        <div className="stats-section">
-          <h2 className="stats-section-title">🎨 Thème</h2>
-          <ThemePicker />
-        </div>
+        <div className="set-grid">
+          <section className="dash-panel">
+            <div className="org-head"><span className="dash-tile-icon" aria-hidden="true">🎨</span><h2>Thème</h2></div>
+            <p className="muted-note">Appliqué tout de suite, sur toutes les pages.</p>
+            <ThemePicker />
+          </section>
 
-        <div className="stats-section">
-          <h2 className="stats-section-title">🔒 Changer le code PIN</h2>
-          <div className="host-box" style={{ maxWidth: 420 }}>
-            <p className="muted-note" style={{ marginTop: 0 }}>
-              {pinChangeStep === 'current' && "Entre ton code PIN actuel."}
-              {pinChangeStep === 'new' && "Choisis un nouveau code à 4 chiffres."}
-              {pinChangeStep === 'confirm' && "Confirme le nouveau code."}
-            </p>
+          <section className="dash-panel set-pin">
+            <div className="org-head"><span className="dash-tile-icon" aria-hidden="true">🔒</span><h2>Code PIN</h2></div>
+            <ol className="set-steps">
+              {PIN_STEPS.map((p, i) => <li key={p.key} className={i < stepIndex ? 'done' : i === stepIndex ? 'active' : ''}>{p.label}</li>)}
+            </ol>
+            <p className="muted-note">{PIN_STEPS[stepIndex].help}</p>
             {pinChangeStep === 'current' && (
               <PinInput autoFocus={false} key="current" length={4} value={pinChangeValue} onChange={setPinChangeValue} onComplete={handleOldPinComplete} />
             )}
@@ -125,10 +130,8 @@ export default function SettingsPage() {
               <PinInput key="confirm" length={4} value={pinChangeValue} onChange={setPinChangeValue} onComplete={handleConfirmPinComplete} />
             )}
             {pinChangeBusy && <div className="status">...</div>}
-          </div>
-          {pinChangeStatus && (
-            <div className="status" style={{ color: pinChangeStatus.includes('✔') ? '#4ade80' : '#f87171', marginBottom: 12 }}>{pinChangeStatus}</div>
-          )}
+            {pinChangeStatus && <div className="status" style={{ color: pinChangeStatus.includes('✔') ? '#4ade80' : '#f87171' }}>{pinChangeStatus}</div>}
+          </section>
         </div>
       </main>
     </div>

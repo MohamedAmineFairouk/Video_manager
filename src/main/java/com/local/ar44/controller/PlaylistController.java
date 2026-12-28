@@ -2,6 +2,8 @@ package com.local.ar44.controller;
 
 import com.local.ar44.dto.PlaylistResponse;
 import com.local.ar44.service.PlaylistService;
+import com.local.ar44.service.StorageService;
+import com.local.ar44.service.TempDownloadService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -14,7 +16,12 @@ public class PlaylistController {
 
     private final PlaylistService playlistService;
 
-    public PlaylistController(PlaylistService playlistService) {
+    private final StorageService storageService;
+    private final TempDownloadService tempDownloadService;
+
+    public PlaylistController(PlaylistService playlistService, StorageService storageService, TempDownloadService tempDownloadService) {
+        this.storageService = storageService;
+        this.tempDownloadService = tempDownloadService;
         this.playlistService = playlistService;
     }
 
@@ -49,7 +56,18 @@ public class PlaylistController {
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deletePlaylist(@PathVariable Long id) {
         playlistService.deletePlaylist(id);
+        tempDownloadService.cleanSoon();
         return ResponseEntity.ok().build();
+    }
+
+    /** Télécharge les vidéos de la playlist (toutes, ou ids) qui ne sont que dans le cloud, jusqu'à sa suppression. */
+    @PostMapping("/{id}/download")
+    public ResponseEntity<?> download(@PathVariable Long id, @RequestBody Map<String, List<Long>> body) {
+        try {
+            return ResponseEntity.ok(storageService.startPlaylistDownload(id, body.getOrDefault("ids", List.of())).toMap());
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
     @PostMapping("/{id}/videos")

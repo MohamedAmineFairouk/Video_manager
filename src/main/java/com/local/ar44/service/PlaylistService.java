@@ -6,6 +6,7 @@ import com.local.ar44.dto.PlaylistResponse;
 import com.local.ar44.dto.Video;
 import com.local.ar44.repo.PlaylistItemRepository;
 import com.local.ar44.repo.PlaylistRepository;
+import com.local.ar44.repo.TempDownloadRepository;
 import com.local.ar44.repo.VideoRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,11 +25,14 @@ public class PlaylistService {
     private final PlaylistItemRepository playlistItemRepository;
     private final VideoRepository videoRepository;
     private final VideoResponseMapper videoResponseMapper;
+    private final TempDownloadRepository tempDownloads;
 
     public PlaylistService(PlaylistRepository playlistRepository,
                             PlaylistItemRepository playlistItemRepository,
                             VideoRepository videoRepository,
-                            VideoResponseMapper videoResponseMapper) {
+                            VideoResponseMapper videoResponseMapper,
+                            TempDownloadRepository tempDownloads) {
+        this.tempDownloads = tempDownloads;
         this.playlistRepository = playlistRepository;
         this.playlistItemRepository = playlistItemRepository;
         this.videoRepository = videoRepository;
@@ -82,8 +86,10 @@ public class PlaylistService {
         return toSummary(playlist, playlistItemRepository.findByPlaylistIdOrderByPositionAsc(id));
     }
 
+    /** Les vidéos téléchargées pour cette playlist quittent ensuite le PC (TempDownloadService). */
     @Transactional
     public void deletePlaylist(Long id) {
+        tempDownloads.release(id);
         playlistItemRepository.deleteByPlaylistId(id);
         playlistRepository.deleteById(id);
     }

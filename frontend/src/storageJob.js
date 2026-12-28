@@ -63,7 +63,13 @@ function followQueue(next) {
     toast.error('Envois en pause', { icon: '⏸️', detail: next.reason, duration: 12000 })
     notifySystem('Envois en pause', next.reason)
   }
-  if (next.state === 'idle' && sentInARow) {
+  if (next.cleaned > prev.cleaned) {
+    const n = next.cleaned - prev.cleaned
+    finishedCount += 1
+    toast.info(`${n} vidéo${n > 1 ? 's' : ''} temporaire${n > 1 ? 's' : ''} retirée${n > 1 ? 's' : ''} du PC`, { icon: '⏳', detail: 'Toujours dans le cloud' })
+    window.dispatchEvent(new Event('ar44:videos-changed'))
+  }
+  if (['idle', 'paused', 'scheduled'].includes(next.state) && sentInARow) {
     const text = plural(sentInARow, DONE.queue)
     sentInARow = 0
     toast.success(text, { icon: '☁️', duration: 8000 })
@@ -96,11 +102,12 @@ async function poll() {
   followQueue(nextQueue)
   publish()
   if (ended && next && typeof next === 'object') notifyEnd(next)
-  if (job || queue.state === 'running') schedule()
-  else if (queue.state === 'waiting') schedule(3000)
+  if (job || queue.state === 'running' || queue.state === 'stopping') schedule()
+  else if (queue.state === 'waiting' || queue.toClean) schedule(3000)
+  else if (queue.state === 'scheduled') schedule(20000) // pour voir partir les envois à l'heure prévue
 }
 
-const queueActive = () => queue?.state === 'running' || queue?.state === 'waiting'
+const queueActive = () => !!queue && (!['idle', 'blocked', 'paused'].includes(queue.state) || queue.toClean > 0)
 
 function schedule(delay = POLL_MS) {
   if (!timer && !polling) timer = setTimeout(poll, delay)
@@ -121,10 +128,24 @@ async function changeQueue(path, body) {
 }
 
 /** Ajoute des vidéos à la file d'envoi. keepLocal = false : supprimées du PC une fois envoyées. */
-export const sendToCloudQueue = (ids, keepLocal) => changeQueue('/cloud/upload', { ids, keepLocal })
+// account : numéro du compte, 0 pour le moins chargé ; sans lui, celui des réglages.
+export const sendToCloudQueue = (ids, keepLocal, account = null) => changeQueue('/cloud/upload', { ids, keepLocal, account })
 /** Reprend la file et relance les vidéos en échec (toutes si ids est vide). */
 export const retryCloudQueue = (ids) => changeQueue('/cloud/queue/retry', { ids })
 export const removeFromCloudQueue = (ids) => changeQueue('/cloud/queue/remove', { ids })
+
+export const pauseCloudQueue = () => changeQueue('/cloud/queue/pause')
+/** Envoie sans attendre l'heure prévue : ces vidéos, ou toute la file si ids est vide. */
+export const sendCloudQueueNow = (ids) => changeQueue('/cloud/queue/now', { ids })
+export const unpauseCloudQueue = () => changeQueue('/cloud/queue/unpause')
+export const saveCloudSettings = (settings) => changeQueue('/cloud/settings', settings)
+
+/** « partira à 02:00 »… quand un envoi ajouté maintenant n'est pas immédiat, sinon vide. */
+export function queueDelayText() {
+  if (queue?.state === 'scheduled') return `Partira à ${queue.settings.from}`
+  if (queue?.state === 'paused') return 'La file est en pause : lance-la depuis la page Stockage'
+  return undefined
+}
 
 /** Lance une tâche (export, suppression du cloud, réintégration) et la suit. */
 export async function startStorageJob(path, body) {
@@ -138,11 +159,29 @@ export async function startStorageJob(path, body) {
 export const isOnlyInCloud = (v) => !!v.exported && !!v.cloud
 
 /** Télécharge en tâche de fond les vidéos de la liste qui ne sont que dans le cloud. */
-export async function recoverVideos(videos) {
+export function recoverVideos(videos) {
+  return download(videos, '/storage/reintegrate')
+}
+
+/** Pareil, mais seulement jusqu'à la suppression de la playlist. */
+export function downloadForPlaylist(videos, playlistId) {
+  return download(videos, `/playlists/${playlistId}/download`)
+}
+
+/** Des vidéos téléchargées pour une playlist restent finalement sur le PC. */
+export async function keepOnPc(videos) {
+  await api.post('/storage/keep', { ids: videos.map((v) => v.id) })
+  finishedCount += 1
+  publish()
+  window.dispatchEvent(new Event('ar44:videos-changed'))
+  toast.success(videos.length > 1 ? `${videos.length} vidéos gardées sur le PC` : 'Vidéo gardée sur le PC', { icon: '📌' })
+}
+
+async function download(videos, path) {
   const ids = [...new Set(videos.filter(isOnlyInCloud).map((v) => v.id))]
   if (!ids.length) return
   try {
-    await startStorageJob('/storage/reintegrate', { ids })
+    await startStorageJob(path, { ids })
     toast.info(`${ids.length} vidéo${ids.length > 1 ? 's' : ''} en téléchargement`, { icon: '☁️' })
   } catch (e) {
     toast.error('Téléchargement impossible', { icon: '☁️', detail: e.message })

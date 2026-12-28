@@ -13,7 +13,7 @@ import MontageEditor from './montage/MontageEditor'
 import AudioLevelerControl from './AudioLevelerControl'
 import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
-import { sendToCloudQueue } from '../storageJob'
+import { queueDelayText, sendToCloudQueue } from '../storageJob'
 import ExportDialog from './ExportDialog'
 
 const VOLUME_STORAGE_KEY = 'ar44.player.volume'
@@ -95,14 +95,15 @@ export default function VideoPlayerModal() {
   useEffect(() => { setReintegration(null); setRecoverPct(null) }, [video?.id])
   const isExported = !!video?.exported && reintegration !== 'done'
   const leveler = useAudioLeveler(videoRef, video ? `${video.id}-${isExported ? 'x' : 'ok'}` : null)
-  const reintegrateNow = async () => {
+  // forPlaylist : seulement jusqu'à la suppression de la playlist en cours de lecture.
+  const reintegrateNow = async (forPlaylist = false) => {
     if (!video) return
     setReintegration('running')
     setRecoverPct(null)
     // L'utilisateur peut passer à une autre vidéo pendant ce temps.
     const stillHere = () => currentIdRef.current === video.id
     try {
-      await api.post('/storage/reintegrate', { ids: [video.id] })
+      await api.post(forPlaylist ? `/playlists/${playlistInfo.id}/download` : '/storage/reintegrate', { ids: [video.id] })
       while (true) {
         await new Promise((r) => setTimeout(r, 700))
         const job = await api.get('/storage/job').catch(() => null)
@@ -113,7 +114,7 @@ export default function VideoPlayerModal() {
         if (stillHere() && job.bytesTotal) setRecoverPct(Math.min(100, Math.round((job.bytesDone / job.bytesTotal) * 100)))
       }
       if (stillHere()) setReintegration('done')
-      applyVideoUpdate({ ...video, exported: false, cloud: false })
+      applyVideoUpdate({ ...video, exported: false, temporary: forPlaylist })
       toast.success('Vidéo réintégrée', { icon: '📥', detail: video.title || undefined })
       window.dispatchEvent(new Event('ar44:videos-changed'))
     } catch (e) {
@@ -365,44 +366,21 @@ export default function VideoPlayerModal() {
     else toast.success('Ajoutée aux favoris', { icon: '♥' })
   }
 
-  // ---------- Export : cloud ou autre disque ----------
+  // ---------- Export vers le cloud ----------
   const [exportOpen, setExportOpen] = useState(false)
   // Vers le cloud : en tâche de fond, la notification arrive à la fin. Expédier ferme le lecteur,
   // sinon Windows garde le fichier verrouillé et il ne peut pas être supprimé.
-  const sendToCloud = async (keepLocal) => {
+  const sendToCloud = async (keepLocal, account) => {
     const el = videoRef.current
     const cut = !keepLocal && el
     if (cut) { el.pause(); el.removeAttribute('src'); el.load() }
     try {
-      await sendToCloudQueue([video.id], keepLocal)
+      await sendToCloudQueue([video.id], keepLocal, account)
       setExportOpen(false)
-      toast.info('Ajoutée à la file d’envoi', { icon: keepLocal ? '☁️' : '🚀', detail: video.title || undefined })
+      toast.info('Ajoutée à la file d’envoi', { icon: keepLocal ? '☁️' : '🚀', detail: queueDelayText() || video.title || undefined })
       if (!keepLocal) handleClose()
     } catch (e) {
       if (cut) { el.src = video.url; el.load() }
-      throw e
-    }
-  }
-  const moveToDisk = async () => {
-    // Coupe le flux : Windows garde sinon le fichier verrouillé et il ne peut pas être déplacé.
-    const el = videoRef.current
-    if (el) { el.pause(); el.removeAttribute('src'); el.load() }
-    try {
-      await api.post('/storage/export', { ids: [video.id] })
-      let job = null
-      for (let i = 0; i < 4000; i++) {
-        await new Promise((r) => setTimeout(r, 700))
-        job = await api.get('/storage/job').catch(() => null)
-        if (!job || typeof job !== 'object' || job.finished) break
-      }
-      if (job?.errors?.length) throw new Error(job.errors[0])
-      applyVideoUpdate({ ...video, exported: true })
-      setReintegration(null)
-      setExportOpen(false)
-      toast.success('Vidéo exportée', { icon: '📤', detail: video.title || undefined })
-      window.dispatchEvent(new Event('ar44:videos-changed'))
-    } catch (e) {
-      if (el && !video.exported) { el.src = video.url; el.load() }
       throw e
     }
   }
@@ -641,8 +619,11 @@ export default function VideoPlayerModal() {
                     <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📤'}</div>
                     <b>{video.cloud ? 'Vidéo dans Google Drive' : 'Vidéo exportée sur un autre disque'}</b>
                     <span>{video.cloud ? 'Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.' : 'Branche le disque d’export ou dépose son fichier dans le dossier de retour, puis réintègre-la.'}</span>
-                    <button type="button" className="btn" disabled={reintegration === 'running'} onClick={reintegrateNow}>
-                      {reintegration === 'running' ? `Récupération…${recoverPct != null ? ` ${recoverPct} %` : ''}` : video.cloud ? '📥 Récupérer maintenant' : '📥 Réintégrer maintenant'}
+                    {video.cloud && playlistInfo && reintegration !== 'running' && (
+                      <button type="button" className="btn" title="Elle quittera le PC quand la playlist sera supprimée" onClick={() => reintegrateNow(true)}>⏳ Télécharger pour cette playlist</button>
+                    )}
+                    <button type="button" className={video.cloud && playlistInfo && reintegration !== 'running' ? 'btn-secondary' : 'btn'} disabled={reintegration === 'running'} onClick={() => reintegrateNow()}>
+                      {video.cloud && playlistInfo && reintegration !== 'running' ? '📌 Télécharger et garder sur le PC' : reintegration === 'running' ? `Récupération…${recoverPct != null ? ` ${recoverPct} %` : ''}` : video.cloud ? '📥 Récupérer maintenant' : '📥 Réintégrer maintenant'}
                     </button>
                     {reintegration && reintegration !== 'running' && <small className="exported-overlay-error">{reintegration}</small>}
                   </div>
@@ -734,7 +715,7 @@ export default function VideoPlayerModal() {
                     {showPlaylistPopover && (
                       <AddToPlaylistPopover videoId={video.id} anchorRef={playlistBtnRef} onClose={() => setShowPlaylistPopover(false)} />
                     )}
-                    {!isExported && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Exporter : cloud ou autre disque" onClick={() => setExportOpen(true)}>📤</button>}
+                    {!isExported && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Envoyer dans le cloud" onClick={() => setExportOpen(true)}>📤</button>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Montage : couper, assembler avec d'autres vidéos, fondus, remplacer le fichier" onClick={openEditor}>🎬</button>
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Supprimer" onClick={() => { setDeleteError(''); setConfirmDeleteOpen(true) }}>🗑️</button>
                     {isFullscreenActive && (
@@ -959,7 +940,7 @@ export default function VideoPlayerModal() {
         />
       )}
 
-      {exportOpen && <ExportDialog videos={[video]} onSend={(_, keepLocal) => sendToCloud(keepLocal)} onMove={moveToDisk} onClose={() => setExportOpen(false)} />}
+      {exportOpen && <ExportDialog videos={[video]} onSend={(_, keepLocal, account) => sendToCloud(keepLocal, account)} onClose={() => setExportOpen(false)} />}
 
       <ConfirmModal
         open={confirmDeleteOpen}

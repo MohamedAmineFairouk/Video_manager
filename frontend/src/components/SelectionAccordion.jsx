@@ -45,7 +45,7 @@ export default function SelectionAccordion({ videos, selected, setSelected, visi
         </div>
 
         <button className="btn" style={{ fontSize: 12, padding: '7px 8px' }} disabled={selected.size === 0}
-          title={selected.size === 0 ? 'Sélectionne d’abord des vidéos' : 'Expédier ou copier dans le cloud, ou déplacer sur l’autre disque'}
+          title={selected.size === 0 ? 'Sélectionne d’abord des vidéos' : 'Expédier ou copier dans le cloud'}
           onClick={() => setExporting(true)}>☁️ Exporter{selected.size > 0 ? ` (${selected.size})` : ''}</button>
         {exporting && createPortal(<ExportSelectionDialog videos={videos.filter((v) => selected.has(v.id))} onClose={() => setExporting(false)} onDone={() => { setExporting(false); setSelected(new Set()) }} />, document.body)}
 
