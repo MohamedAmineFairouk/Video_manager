@@ -17,6 +17,7 @@ import PlaylistsPage from './pages/PlaylistsPage'
 import PlaylistDetailPage from './pages/PlaylistDetailPage'
 import StatsPage from './pages/StatsPage'
 import StoragePage from './pages/StoragePage'
+import SpacePage from './pages/SpacePage'
 import OrganizePage from './pages/OrganizePage'
 import SettingsPage from './pages/SettingsPage'
 
@@ -29,6 +30,7 @@ function resolvePage(path) {
   if (playlistMatch) return { Page: PlaylistDetailPage, name: 'playlist-detail', props: { playlistId: playlistMatch[1] } }
   if (path === '/stats') return { Page: StatsPage, name: 'stats' }
   if (path === '/storage') return { Page: StoragePage, name: 'storage' }
+  if (path === '/space') return { Page: SpacePage, name: 'space' }
   if (path === '/organize') return { Page: OrganizePage, name: 'organize' }
   if (path === '/settings') return { Page: SettingsPage, name: 'settings' }
   return null

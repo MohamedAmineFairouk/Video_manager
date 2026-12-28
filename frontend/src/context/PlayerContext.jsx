@@ -39,8 +39,8 @@ export function PlayerProvider({ children }) {
     }).catch(() => {})
   }, [recoveredTick])
 
-  // Vidéos du cloud mises en file par l'utilisateur : téléchargées tout de suite, et retirées du PC quand
-  // le lecteur se ferme ou quand elles quittent la liste.
+  // Vidéos du cloud ouvertes ou mises en file par l'utilisateur : téléchargées tout de suite, et retirées du
+  // PC quand le lecteur se ferme ou quand elles quittent la liste.
   const { job } = useStorageJob()
   const [waitingIds, setWaitingIds] = useState(NO_IDS) // demandées, téléchargement pas encore lancé
   const [loadingIds, setLoadingIds] = useState(NO_IDS)
@@ -53,10 +53,17 @@ export function PlayerProvider({ children }) {
     if (ids.length) setWaitingIds((prev) => new Set([...prev, ...ids]))
   }, [])
 
+  // La vidéo ouverte, et la suivante si l'utilisateur l'a choisie (file ou playlist) : elle sera prête à temps.
+  const current = isOpen ? queue[index] : null
+  const next = isOpen && queue[index + 1] && !autoIds.has(queue[index + 1].id) ? queue[index + 1] : null
+  useEffect(() => { if (current) requestDownload([current]) }, [current?.id])
+  useEffect(() => { if (next) requestDownload([next]) }, [next?.id])
+
   useEffect(() => {
     if (!isOpen || job || sendingRef.current || !waitingIds.size) return
-    // Dans l'ordre de lecture ; celles retirées de la file entre-temps ne sont plus demandées.
-    const ids = [...queue.slice(Math.max(0, index)), ...queue.slice(0, Math.max(0, index))].map((v) => v.id).filter((id) => waitingIds.has(id))
+    // Une à la fois, dans l'ordre de lecture : une vidéo ouverte entre-temps passe devant les autres.
+    // Celles retirées de la file ne sont plus demandées.
+    const ids = [...queue.slice(Math.max(0, index)), ...queue.slice(0, Math.max(0, index))].map((v) => v.id).filter((id) => waitingIds.has(id)).slice(0, 1)
     if (!ids.length) { setWaitingIds(NO_IDS); return }
     let again
     const sent = () => setWaitingIds((prev) => new Set([...prev].filter((id) => !ids.includes(id))))

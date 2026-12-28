@@ -58,8 +58,8 @@ function AnimatedNumber({ value }) {
 
 // Panneau de filtres de la sidebar, piloté par useVideoFilters (même style que le régulateur de son).
 // `extraSortOptions` ajoute des tris en tête de liste (ex. ordre de la playlist) ;
-// `showArchivedToggle` masque le bouton 📦 (le filtre garde alors sa valeur par défaut).
-export default function VideoFilterPanel({ filters, creators, tags, extraSortOptions = [], showArchivedToggle = true }) {
+// `showArchivedToggle` et `showFavoriteToggle` masquent les boutons 📦 et ♥ (le filtre garde alors sa valeur par défaut).
+export default function VideoFilterPanel({ filters, creators, tags, extraSortOptions = [], showArchivedToggle = true, showFavoriteToggle = true }) {
   const {
     videos, filtered, activeCount, canReset,
     sort, setSort, creatorFilter, setCreatorFilter, creatorMatch, setCreatorMatch, creatorCounts, creatorExtraOptions,
@@ -199,17 +199,19 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
       )}
 
       <div className="fp-toggles">
-        <button
-          type="button"
-          className={`fp-toggle favorite ${favoriteOnly ? 'active' : ''}`}
-          aria-pressed={favoriteOnly}
-          title={favoriteOnly ? 'Afficher toutes les vidéos' : 'N’afficher que les favoris'}
-          onClick={() => setFavoriteOnly(!favoriteOnly)}
-        >
-          <span className="fp-toggle-icon">♥</span>
-          <span className="fp-toggle-label">Favoris</span>
-          <span className="fp-toggle-state">{favoriteOnly ? 'Seuls' : 'Tous'}</span>
-        </button>
+        {showFavoriteToggle && (
+          <button
+            type="button"
+            className={`fp-toggle favorite ${favoriteOnly ? 'active' : ''}`}
+            aria-pressed={favoriteOnly}
+            title={favoriteOnly ? 'Afficher toutes les vidéos' : 'N’afficher que les favoris'}
+            onClick={() => setFavoriteOnly(!favoriteOnly)}
+          >
+            <span className="fp-toggle-icon">♥</span>
+            <span className="fp-toggle-label">Favoris</span>
+            <span className="fp-toggle-state">{favoriteOnly ? 'Seuls' : 'Tous'}</span>
+          </button>
+        )}
         {showArchivedToggle && (
           <button
             type="button"

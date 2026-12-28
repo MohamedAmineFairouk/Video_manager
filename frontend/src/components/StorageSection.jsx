@@ -41,13 +41,13 @@ function loadCriteria() {
   try { return { ...DEFAULT_CRITERIA, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') } } catch { return DEFAULT_CRITERIA }
 }
 
-function daysSince(date) {
+export function daysSince(date) {
   if (!date) return null
   const t = new Date(date).getTime()
   return Number.isFinite(t) ? Math.floor((Date.now() - t) / 86400000) : null
 }
 
-function lastSeenLabel(date) {
+export function lastSeenLabel(date) {
   const d = daysSince(date)
   if (d == null) return 'jamais vue'
   if (d < 1) return 'vue aujourd’hui'
@@ -56,12 +56,12 @@ function lastSeenLabel(date) {
   return `vue il y a ${(d / 365).toFixed(1).replace('.', ',')} an${d >= 730 ? 's' : ''}`
 }
 
-function Stars({ level }) {
+export function Stars({ level }) {
   const n = levelToFilledStars(level)
   return <span className="st-stars" title={`${n} étoile${n > 1 ? 's' : ''}`}>{'★'.repeat(n)}<i>{'★'.repeat(5 - n)}</i></span>
 }
 
-function DiskGauge({ title, icon, disk, segments, note }) {
+export function DiskGauge({ title, icon, disk, segments, note }) {
   if (!disk || disk.error || !disk.total) {
     return (
       <div className="st-disk off">
@@ -155,7 +155,7 @@ function Placement({ overview }) {
   )
 }
 
-function JobBanner({ job }) {
+export function JobBanner({ job }) {
   if (!job) return null
   const pct = job.bytesTotal ? Math.min(100, (job.bytesDone / job.bytesTotal) * 100) : (job.total ? (job.done / job.total) * 100 : 0)
   return (

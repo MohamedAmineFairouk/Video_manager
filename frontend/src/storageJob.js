@@ -21,6 +21,7 @@ let version = 0 // change à chaque action : une réponse demandée avant est p�
 let finishedCount = 0
 let sentCount = 0
 let sentInARow = 0
+let forPlayer = false // la tâche en cours est un téléchargement du lecteur, qui le montre déjà
 let state = { job, finishedCount, queue, sentCount }
 const listeners = new Set()
 
@@ -31,7 +32,7 @@ function publish() {
 
 function notifyEnd(j) {
   const d = DONE[j.kind] || DONE.export
-  if (j.ok) {
+  if (j.ok && !forPlayer) {
     const text = plural(j.ok, d)
     toast.success(text, { icon: d.icon, duration: 8000 })
     notifySystem('Terminé', text)
@@ -39,6 +40,7 @@ function notifyEnd(j) {
   if (j.errors?.length) {
     toast.error(`${j.errors.length} échec${j.errors.length > 1 ? 's' : ''}`, { icon: '⚠️', detail: j.errors.join('\n'), duration: 12000 })
   }
+  forPlayer = false
   window.dispatchEvent(new Event('ar44:videos-changed'))
 }
 
@@ -150,6 +152,7 @@ export function queueDelayText() {
 /** Lance une tâche (export, suppression du cloud, réintégration) et la suit. */
 export async function startStorageJob(path, body) {
   job = await api.post(path, body)
+  forPlayer = false
   version += 1
   publish()
   watchStorageJob()
@@ -173,11 +176,11 @@ export async function downloadForPlayer(player, ids) {
   const started = await api.post(`/player/${player}/download`, { ids })
   if (!started) return // déjà sur le PC
   job = started
+  forPlayer = true
   version += 1
   publish()
   watchStorageJob()
-  const n = started.total
-  toast.info(`${n} vidéo${n > 1 ? 's' : ''} en téléchargement`, { icon: '⏳', detail: `Retirée${n > 1 ? 's' : ''} du PC à la fermeture du lecteur` })
+  toast.info('Vidéo en téléchargement', { icon: '⏳', detail: 'Retirée du PC à la fermeture du lecteur' })
 }
 
 /** Des vidéos téléchargées pour une playlist restent finalement sur le PC. */
