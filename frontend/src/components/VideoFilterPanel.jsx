@@ -22,7 +22,7 @@ const ARCHIVED_TITLES = {
 }
 
 const LOCATIONS = [
-  { id: 'cloud', icon: '☁️', label: 'Dans le cloud', title: 'vidéos qui ont une copie dans Google Drive, qu’elles soient aussi sur le PC ou non' },
+  { id: 'cloud', icon: '☁️', label: 'Dans le cloud', title: 'vidéos qui ont une copie dans le cloud, qu’elles soient aussi sur le PC ou non' },
   { id: 'pc', icon: '💻', label: 'Sur le PC', title: 'vidéos présentes sur le PC, copiées dans le cloud ou non' },
   { id: 'pc-only', icon: '🔒', label: 'PC seulement', title: 'vidéos sur le PC sans copie dans le cloud' },
   { id: 'cloud-only', icon: '📥', label: 'Cloud seulement', title: 'vidéos à récupérer du cloud pour les lire : elles ne sont plus sur le PC' },

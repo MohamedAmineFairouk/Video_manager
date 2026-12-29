@@ -20,6 +20,7 @@ public interface VideoRepository extends JpaRepository<Video, Long> {
     List<Video> findByFavoriteTrueOrderByFavoriteAtDesc();
     List<Video> findByArchivedTrue();
     boolean existsByCloudFileIdIsNotNull();
+    Optional<Video> findFirstByFileNameAndCloudFileIdIsNotNull(String fileName);
 
     /** { compte (null = le premier), nombre, octets } des vidéos du cloud. */
     @Query("select v.cloudAccount, count(v), sum(v.cloudSize) from Video v where v.cloudFileId is not null group by v.cloudAccount")

@@ -24,6 +24,6 @@ public class AppConfig {
     private Boolean cloudPaused;
     private Long cloudLimit; // octets par seconde
     private Boolean cloudKeepAwake; // garder le PC éveillé en attendant la plage
-    private Integer cloudTarget; // compte Google Drive de destination
+    private Integer cloudTarget; // compte cloud de destination
     private String theme; // thème de couleurs de l'interface (null = thème par défaut)
 }

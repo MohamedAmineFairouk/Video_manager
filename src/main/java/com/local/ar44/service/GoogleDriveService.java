@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -18,62 +17,30 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.*;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 
 /**
  * Accès à un compte Google Drive par son API web, limité aux fichiers créés par l'application (portée
- * drive.file). Un objet par compte, créé par {@link GoogleDrives}.
+ * drive.file). Un objet par compte, créé par {@link CloudAccounts}.
  *
  * Dossier « cloud » (à côté du jar) : client_secret*.json, le fichier d'identification téléchargé par
  * l'utilisateur depuis Google Cloud (commun à tous les comptes) ; google_token.json (puis google_token_2.json…),
  * l'autorisation obtenue à la connexion ; google_compte_N.txt, l'adresse du compte, gardée après déconnexion.
  */
-public class GoogleDriveService {
+public class GoogleDriveService extends CloudAccount {
 
     private static final Logger log = LoggerFactory.getLogger(GoogleDriveService.class);
     private static final String SCOPE = "https://www.googleapis.com/auth/drive.file";
-    private static final int CHUNK = 8 * 1024 * 1024; // multiple de 256 Ko, exigé par Google
-    private static final int MAX_ATTEMPTS = 6;
-
-    /** Google a répondu une erreur (réessayer n'y changerait rien). */
-    public static class DriveException extends IOException {
-        final int status;
-        DriveException(int status, String message) { super(message); this.status = status; }
-    }
-
-    /** Google est injoignable : l'opération pourra reprendre plus tard. */
-    public static class OfflineException extends IOException {
-        OfflineException(String message, Throwable cause) { super(message, cause); }
-    }
-
-    /** Google a oublié cet envoi (session expirée) : il faut le recommencer. */
-    public static class SessionExpired extends IOException {
-        SessionExpired() { super("Google a oublié l'envoi commencé"); }
-    }
-
-    public record Uploaded(String id, String md5, long size) {}
-    public record Account(String email, long used, long limit) {
-        /** Part occupée, de 0 à 1 : sert à choisir le compte le moins chargé. */
-        public double load() { return limit <= 0 ? 0 : (double) used / limit; }
-
-        public long free() { return limit <= 0 ? Long.MAX_VALUE : Math.max(0, limit - used); }
-    }
     private record Client(String id, String secret) {}
     record PendingAuth(String state, String verifier, String redirect, long createdAt) {}
 
-    private final int slot;
     private final String tokenFile;
-    private final TransferMeter meter;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
     private final ObjectMapper json;
-    private final Path dir;
     private final String folderName;
     private final String apiBase;
     private final String authUrl;
     private final String tokenUrl;
-    private final long retryDelayMs;
 
     private volatile String accessToken;
     private volatile long accessExpiresAt;
@@ -81,21 +48,19 @@ public class GoogleDriveService {
 
     GoogleDriveService(int slot, TransferMeter meter, ObjectMapper json, String dir, String folderName,
                        String apiBase, String authUrl, String tokenUrl, long retryDelayMs) {
-        this.slot = slot;
+        super(slot, meter, dir, retryDelayMs);
         this.tokenFile = slot == 1 ? "google_token.json" : "google_token_" + slot + ".json";
-        this.meter = meter;
         this.json = json;
-        this.dir = Paths.get(dir).toAbsolutePath().normalize();
         this.folderName = folderName;
         this.apiBase = apiBase;
         this.authUrl = authUrl;
         this.tokenUrl = tokenUrl;
-        this.retryDelayMs = retryDelayMs;
     }
 
     public Path dir() { return dir; }
 
-    public int slot() { return slot; }
+    @Override
+    public String kind() { return "google"; }
 
     private Path emailFile() { return dir.resolve("google_compte_" + slot + ".txt"); }
 
@@ -117,6 +82,7 @@ public class GoogleDriveService {
         }
     }
 
+    @Override
     public String label() {
         String email = email();
         return email == null ? "Google Drive " + slot : email;
@@ -126,6 +92,7 @@ public class GoogleDriveService {
 
     public boolean hasClient() { return findClientFile() != null; }
 
+    @Override
     public boolean isConnected() { return Files.isRegularFile(dir.resolve(tokenFile)); }
 
     private Path findClientFile() {
@@ -196,7 +163,7 @@ public class GoogleDriveService {
         useToken(token);
     }
 
-    /** Oublie l'autorisation sur ce PC (les fichiers du cloud ne sont pas touchés). */
+    @Override
     public synchronized void disconnect() throws IOException {
         Files.deleteIfExists(dir.resolve(tokenFile));
         accessToken = null;
@@ -210,7 +177,7 @@ public class GoogleDriveService {
 
     private synchronized String token(boolean renew) throws IOException {
         if (!renew && accessToken != null && System.currentTimeMillis() < accessExpiresAt) return accessToken;
-        if (!isConnected()) throw new DriveException(401, "le compte " + label() + " n'est pas connecté");
+        if (!isConnected()) throw new ServiceException(401, "le compte " + label() + " n'est pas connecté");
         String refresh = json.readTree(Files.readAllBytes(dir.resolve(tokenFile))).path("refresh_token").asText();
         Client client = client();
         useToken(tokenRequest(Map.of("grant_type", "refresh_token", "refresh_token", refresh,
@@ -228,12 +195,12 @@ public class GoogleDriveService {
                 if (r.statusCode() == 200) return json.readTree(r.body());
                 if (r.statusCode() < 500) {
                     String error = json.readTree(r.body()).path("error").asText("");
-                    throw new DriveException(401, error.equals("invalid_grant")
+                    throw new ServiceException(401, error.equals("invalid_grant")
                             ? "l'autorisation Google a expiré : reconnecte Google Drive"
                             : "connexion refusée par Google (" + error + ")");
                 }
                 last = new IOException("Google est indisponible (" + r.statusCode() + ")");
-            } catch (DriveException e) {
+            } catch (ServiceException e) {
                 throw e;
             } catch (IOException e) {
                 last = e;
@@ -245,25 +212,8 @@ public class GoogleDriveService {
 
     // ------------------------------------------------------------------ requêtes
 
-    /** Le délai couvre toute la réponse, contenu compris : une connexion figée ne bloque pas la tâche. */
     private HttpResponse<byte[]> send(HttpRequest request) throws IOException {
         return send(request, HttpResponse.BodyHandlers.ofByteArray());
-    }
-
-    private HttpResponse<byte[]> send(HttpRequest request, HttpResponse.BodyHandler<byte[]> handler) throws IOException {
-        CompletableFuture<HttpResponse<byte[]>> f = http.sendAsync(request, handler);
-        try {
-            return f.get(request.timeout().orElse(Duration.ofSeconds(60)).toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            f.cancel(true);
-            Thread.currentThread().interrupt();
-            throw new IOException("interrompu");
-        } catch (TimeoutException e) {
-            f.cancel(true);
-            throw new IOException("délai dépassé", e);
-        } catch (ExecutionException e) {
-            throw new IOException(e.getCause());
-        }
     }
 
     private HttpRequest.Builder request(String url, boolean renew) throws IOException {
@@ -291,7 +241,7 @@ public class GoogleDriveService {
                 if (r.statusCode() == 401 && !renew) { renew = true; continue; }
                 last = error(r.statusCode(), r.body());
                 if (!retryable(r.statusCode(), r.body())) throw last;
-            } catch (DriveException e) {
+            } catch (ServiceException e) {
                 if (e != last || !retryable(e.status, null)) throw e;
             } catch (IOException e) {
                 last = e;
@@ -306,41 +256,32 @@ public class GoogleDriveService {
         return status == 403 && body != null && new String(body, StandardCharsets.UTF_8).matches("(?s).*(rateLimitExceeded|userRateLimitExceeded).*");
     }
 
-    private DriveException error(int status, byte[] body) {
+    private ServiceException error(int status, byte[] body) {
         String text = body == null ? "" : new String(body, StandardCharsets.UTF_8);
-        if (text.contains("storageQuotaExceeded")) return new DriveException(status, "Google Drive est plein");
-        if (status == 404) return new DriveException(status, "fichier introuvable dans Google Drive");
-        if (status == 401) return new DriveException(status, "l'autorisation Google a expiré : reconnecte Google Drive");
+        if (text.contains("storageQuotaExceeded")) return new ServiceException(status, "Google Drive est plein");
+        if (status == 404) return new ServiceException(status, "fichier introuvable dans Google Drive");
+        if (status == 401) return new ServiceException(status, "l'autorisation Google a expiré : reconnecte Google Drive");
         if (text.contains("accessNotConfigured") || text.contains("SERVICE_DISABLED")) {
-            return new DriveException(status, "l'API Google Drive n'est pas activée dans ton projet Google Cloud");
+            return new ServiceException(status, "l'API Google Drive n'est pas activée dans ton projet Google Cloud");
         }
         String message = "";
         try { message = json.readTree(text).path("error").path("message").asText(""); } catch (Exception ignored) { /* réponse non JSON */ }
-        return new DriveException(status, "Google Drive a répondu " + status + (message.isEmpty() ? "" : " : " + message));
+        return new ServiceException(status, "Google Drive a répondu " + status + (message.isEmpty() ? "" : " : " + message));
     }
 
     private static IOException offline(IOException cause) {
-        if (cause instanceof DriveException) return new OfflineException(cause.getMessage(), cause); // panne ou trop de demandes
+        if (cause instanceof ServiceException) return new OfflineException(cause.getMessage(), cause); // panne ou trop de demandes
         return new OfflineException("Google Drive injoignable (connexion Internet ?)", cause);
-    }
-
-    private void pause(int attempt) throws IOException {
-        try {
-            Thread.sleep(retryDelayMs * (1L << Math.min(attempt - 1, 5)));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("interrompu");
-        }
     }
 
     // ------------------------------------------------------------------ fichiers
 
-    public Account account() throws IOException {
+    @Override
+    public Usage usage() throws IOException {
         JsonNode n = json.readTree(call("GET", apiBase + "/drive/v3/about?fields=user(emailAddress),storageQuota", null, Map.of()).body());
         JsonNode q = n.path("storageQuota");
-        String email = n.path("user").path("emailAddress").asText("");
-        rememberEmail(email);
-        return new Account(email, q.path("usage").asLong(), q.path("limit").asLong());
+        rememberEmail(n.path("user").path("emailAddress").asText(""));
+        return new Usage(q.path("usage").asLong(), q.path("limit").asLong());
     }
 
     private String folder() throws IOException {
@@ -357,11 +298,10 @@ public class GoogleDriveService {
     }
 
     /**
-     * Envoie un flux de taille connue en plusieurs morceaux. Après une coupure, on demande à Google où il en
-     * est et on repart de là. Le nom est aléatoire ; seul l'id de la fiche est noté, dans une propriété privée.
-     * resume : adresse d'un envoi commencé plus tôt avec exactement le même contenu, ou null. onSession reçoit
-     * l'adresse d'un nouvel envoi. Un progress qui lève une exception arrête l'envoi, qui reste reprenable.
+     * Après une coupure, on demande à Google où il en est et on repart de là. Seul l'id de la fiche est noté, dans
+     * une propriété privée. Le repère d'un envoi est son adresse.
      */
+    @Override
     public Uploaded upload(InputStream data, long total, Long videoId, LongConsumer progress,
                            String resume, Consumer<String> onSession) throws IOException {
         if (resume != null) {
@@ -411,7 +351,7 @@ public class GoogleDriveService {
                     long t0 = System.nanoTime();
                     r = send(b.build());
                     took = (System.nanoTime() - t0) / 1_000_000;
-                } catch (DriveException e) {
+                } catch (ServiceException e) {
                     throw e;
                 } catch (IOException e) {
                     problem = e;
@@ -471,7 +411,7 @@ public class GoogleDriveService {
                 last = error(status, r.body());
                 if (status == 401 && attempt == 1) token(true);
                 else if (!retryable(status, r.body())) throw last;
-            } catch (DriveException | SessionExpired e) {
+            } catch (ServiceException | SessionExpired e) {
                 throw e;
             } catch (IOException e) {
                 last = e;
@@ -486,76 +426,37 @@ public class GoogleDriveService {
         return r.headers().firstValue("Range").map(v -> Long.parseLong(v.substring(v.indexOf('-') + 1).trim()) + 1).orElse(0L);
     }
 
-    /** Contenu d'un fichier, lu par morceaux ; un morceau coupé est redemandé. */
-    public InputStream download(String id, long total) {
-        return new InputStream() {
-            private byte[] chunk = new byte[0];
-            private int at;
-            private long next; // début du prochain morceau
-
-            private void fetch() throws IOException {
-                long end = Math.min(total, next + CHUNK) - 1;
-                long t0 = System.nanoTime();
-                chunk = call("GET", apiBase + "/drive/v3/files/" + id + "?alt=media", null, Map.of("Range", "bytes=" + next + "-" + end),
-                        Duration.ofMinutes(20), meter.downloading()).body();
-                meter.chunk(false, slot, chunk.length, (System.nanoTime() - t0) / 1_000_000);
-                if (chunk.length != end - next + 1) throw new IOException("fichier du cloud incomplet");
-                next = end + 1;
-                at = 0;
-            }
-
-            @Override
-            public int read(byte[] b, int off, int len) throws IOException {
-                if (len == 0) return 0;
-                if (at == chunk.length) {
-                    if (next >= total) return -1;
-                    fetch();
-                }
-                int n = Math.min(len, chunk.length - at);
-                System.arraycopy(chunk, at, b, off, n);
-                at += n;
-                return n;
-            }
-
-            @Override
-            public int read() throws IOException {
-                byte[] one = new byte[1];
-                return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
-            }
-        };
+    @Override
+    byte[] fetch(String id, long from, long to) throws IOException {
+        return call("GET", apiBase + "/drive/v3/files/" + id + "?alt=media", null, Map.of("Range", "bytes=" + from + "-" + to),
+                Duration.ofMinutes(20), meter.downloading()).body();
     }
 
-    /** Le fichier est toujours dans Drive, hors corbeille et avec la bonne taille. */
+    /** Un fichier à la corbeille ne compte pas. */
+    @Override
     public boolean exists(String id, long size) throws IOException {
         try {
             JsonNode n = json.readTree(call("GET", apiBase + "/drive/v3/files/" + id + "?fields=size,trashed", null, Map.of()).body());
             return !n.path("trashed").asBoolean() && n.path("size").asLong(-1) == size;
-        } catch (DriveException e) {
+        } catch (ServiceException e) {
             if (e.status == 404) return false;
             throw e;
         }
     }
 
-    /** Suppression définitive. Un fichier déjà disparu de Drive n'est pas une erreur. */
+    @Override
     public void delete(String id) throws IOException {
         try {
             call("DELETE", apiBase + "/drive/v3/files/" + id, null, Map.of());
-        } catch (DriveException e) {
+        } catch (ServiceException e) {
             if (e.status != 404) throw e;
         }
     }
 
-    /** Corbeille de Google Drive (récupérable 30 jours), sans bloquer l'appelant. */
-    public void trashInBackground(String id) {
-        Thread t = new Thread(() -> {
-            try {
-                call("PATCH", apiBase + "/drive/v3/files/" + id, Map.of("trashed", true), Map.of());
-            } catch (IOException e) {
-                log.warn("[CLOUD] {} non mis à la corbeille de Google Drive : {}", id, e.getMessage());
-            }
-        }, "cloud-trash");
-        t.setDaemon(true);
-        t.start();
+    /** Corbeille de Google Drive : récupérable 30 jours. */
+    @Override
+    void trash(String id) throws IOException {
+        call("PATCH", apiBase + "/drive/v3/files/" + id, Map.of("trashed", true), Map.of());
     }
 
     // ------------------------------------------------------------------ outils

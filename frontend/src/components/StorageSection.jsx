@@ -173,7 +173,7 @@ export function JobBanner({ job }) {
 }
 
 /**
- * Stockage : occupation du disque et des comptes Google Drive, vidéos peu regardées à envoyer dans le cloud,
+ * Stockage : occupation du disque et des comptes cloud, vidéos peu regardées à envoyer dans le cloud,
  * vidéos déjà envoyées et récupération.
  */
 export default function StorageSection() {
@@ -311,7 +311,7 @@ export default function StorageSection() {
         {cloudReady && cloud.accounts.filter((a) => a.limit > 0).map((a, i) => (
           <DiskGauge
             key={a.slot}
-            title="Google Drive"
+            title={a.kind === 's3' ? 'S3' : 'Google Drive'}
             icon="☁"
             disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
             segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
@@ -446,14 +446,14 @@ export default function StorageSection() {
             type="button"
             className="btn st-btn"
             disabled={!selected.size || !cloudReady || cloudFull}
-            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive (file d’attente comprise)' : 'Copier dans le cloud et garder sur le PC'}
+            title={!cloudReady ? 'Termine d’abord la mise en place du cloud, au-dessus' : cloudFull ? 'Pas assez de place dans le cloud (file d’attente comprise)' : 'Copier dans le cloud et garder sur le PC'}
             onClick={copyToCloud}
           >☁ Copier</button>
           <button
             type="button"
             className="btn st-btn"
             disabled={!selected.size || !cloudReady || cloudFull}
-            title={!cloudReady ? 'Termine d’abord la mise en place de Google Drive, au-dessus' : cloudFull ? 'Pas assez de place dans Google Drive (file d’attente comprise)' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
+            title={!cloudReady ? 'Termine d’abord la mise en place du cloud, au-dessus' : cloudFull ? 'Pas assez de place dans le cloud (file d’attente comprise)' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
             onClick={() => shipToCloud([...selected])}
           >🚀 Expédier</button>
         </div>

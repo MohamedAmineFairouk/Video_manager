@@ -28,8 +28,8 @@ public final class CloudCrypto {
 
     public static final int KEY_BYTES = 32;
     private static final byte[] MAGIC = "AR44CLD1".getBytes(StandardCharsets.US_ASCII);
-    private static final int HEADER = 8 + 4 + 32 + 8;
-    private static final int CHUNK = 4 * 1024 * 1024;
+    static final int HEADER = 8 + 4 + 32 + 8;
+    static final int CHUNK = 4 * 1024 * 1024;
     private static final int TAG = 16;
 
     private CloudCrypto() {}
@@ -154,14 +154,32 @@ public final class CloudCrypto {
         public byte[] md5() { return md5.digest(); }
     }
 
-    /** Déchiffre et écrit l'original ; renvoie son SHA-256. Échoue si le contenu a été altéré ou coupé. */
-    public static byte[] decrypt(InputStream in, OutputStream out, byte[] key, LongConsumer progress) throws IOException {
-        byte[] header = in.readNBytes(HEADER);
+    /** Position du bloc dans le fichier chiffré. */
+    static long blockStart(long index) { return HEADER + index * (CHUNK + TAG); }
+
+    /** Un seul bloc, pour lire au milieu du fichier. Échoue s'il a été altéré. */
+    static byte[] decryptBlock(byte[] header, byte[] key, long size, long index, byte[] block) throws IOException {
+        SecretKeySpec fileKey = fileKey(header, key);
+        if (ByteBuffer.wrap(header, 44, 8).getLong() != size) throw new IOException("fichier du cloud illisible");
+        try {
+            return cipher(Cipher.DECRYPT_MODE, fileKey, index, index == chunks(size) - 1, header).doFinal(block);
+        } catch (GeneralSecurityException e) {
+            throw new IOException("fichier du cloud altéré (contrôle du chiffrement échoué)", e);
+        }
+    }
+
+    private static SecretKeySpec fileKey(byte[] header, byte[] key) throws IOException {
         if (header.length != HEADER || !Arrays.equals(Arrays.copyOf(header, 8), MAGIC)) throw new IOException("fichier du cloud illisible");
         if (!Arrays.equals(Arrays.copyOfRange(header, 8, 12), fingerprint(key))) {
             throw new IOException("la clé de chiffrement n'est pas celle utilisée pour cette vidéo");
         }
-        SecretKeySpec fileKey = new SecretKeySpec(hmac(key, Arrays.copyOfRange(header, 12, 44)), "AES");
+        return new SecretKeySpec(hmac(key, Arrays.copyOfRange(header, 12, 44)), "AES");
+    }
+
+    /** Déchiffre et écrit l'original ; renvoie son SHA-256. Échoue si le contenu a été altéré ou coupé. */
+    public static byte[] decrypt(InputStream in, OutputStream out, byte[] key, LongConsumer progress) throws IOException {
+        byte[] header = in.readNBytes(HEADER);
+        SecretKeySpec fileKey = fileKey(header, key);
         long size = ByteBuffer.wrap(header, 44, 8).getLong();
         if (size < 0) throw new IOException("fichier du cloud illisible");
         long total = chunks(size);

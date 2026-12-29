@@ -29,7 +29,7 @@ export default function ExportedVideos({ cloudVideos: list, busy, cloudReady, ac
   const recoverOff = busy || !cloudReady
   const toggle = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
   const manyAccounts = accounts.length > 1
-  const accountLabel = (slot) => accounts.find((a) => a.slot === slot)?.label || `Google Drive ${slot}`
+  const accountLabel = (slot) => accounts.find((a) => a.slot === slot)?.label || `Compte ${slot}`
   const keep = (v) => keepOnPc([v]).catch((e) => toast.error(e.message || 'Opération impossible'))
   const act = (e, fn) => { e.preventDefault(); fn() }
 
@@ -59,7 +59,7 @@ export default function ExportedVideos({ cloudVideos: list, busy, cloudReady, ac
                   <span className="st-ellipsis" title={v.title}>{v.title}</span>
                   <span className="st-row-meta">
                     <span>envoyée le {v.sentAt ? new Date(v.sentAt).toLocaleDateString('fr-FR') : '?'}</span>
-                    {manyAccounts && <span className="st-ellipsis" title="Compte Google Drive">☁ {accountLabel(v.account)}</span>}
+                    {manyAccounts && <span className="st-ellipsis" title="Compte cloud">☁ {accountLabel(v.account)}</span>}
                     {v.temporary && v.local && <span title="Téléchargée pour une playlist : elle quittera le PC quand la playlist sera supprimée">⏳ temporaire</span>}
                     {v.outdated && <span title="La vidéo a été modifiée sur le PC depuis l’envoi : copie-la à nouveau">⚠ ancienne version</span>}
                   </span>
@@ -90,7 +90,7 @@ export default function ExportedVideos({ cloudVideos: list, busy, cloudReady, ac
         open={!!toRemove}
         title="Supprimer du cloud"
         confirmLabel="Supprimer du cloud"
-        text={toRemove ? `Supprimer ${toRemove.length > 1 ? `${toRemove.length} vidéos` : 'cette vidéo'} de Google Drive ? Le fichier du PC est gardé, mais sans copie de secours.` : ''}
+        text={toRemove ? `Supprimer ${toRemove.length > 1 ? `${toRemove.length} vidéos` : 'cette vidéo'} du cloud ? Le fichier du PC est gardé, mais sans copie de secours.` : ''}
         onConfirm={() => { onRemove(toRemove); setToRemove(null) }}
         onCancel={() => setToRemove(null)}
       />

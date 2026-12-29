@@ -58,10 +58,10 @@ public class Video {
     @Column(length = 1000)
     private String exportedTo;
 
-    // Copie chiffrée dans Google Drive, que le fichier local soit gardé (exported = false) ou non.
+    // Copie chiffrée dans le cloud, que le fichier local soit gardé (exported = false) ou non.
     // Taille et empreinte SHA-256 sont celles du fichier d'origine.
     private String cloudFileId;
-    private Integer cloudAccount; // compte Google Drive où elle est (null = le premier)
+    private Integer cloudAccount; // compte cloud où elle est (null = le premier)
     private String cloudSha256;
     private Long cloudSize;
     private LocalDateTime cloudAt;

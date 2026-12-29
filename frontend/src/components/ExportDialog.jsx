@@ -44,7 +44,7 @@ export default function ExportDialog({ videos, onSend, onClose }) {
     try { await fn() } catch (e) { setError(e.message || 'Export impossible'); setBusy(false) }
   }
 
-  const noCloud = 'Connecte d’abord Google Drive dans la page Stockage'
+  const noCloud = 'Connecte d’abord un compte cloud dans la page Stockage'
 
   return (
     <div className="modal-overlay" style={{ zIndex: 10500 }} onClick={(e) => { if (e.target === e.currentTarget && !busy) onClose() }}>

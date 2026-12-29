@@ -1,4 +1,4 @@
-// Déplacements de vidéos (disque d'export, Google Drive) : le serveur travaille en tâche de fond, ce
+// Déplacements de vidéos (disque d'export, cloud) : le serveur travaille en tâche de fond, ce
 // module suit l'avancement quelle que soit la page affichée et notifie la fin.
 import { useSyncExternalStore } from 'react'
 import { api } from './api/client'

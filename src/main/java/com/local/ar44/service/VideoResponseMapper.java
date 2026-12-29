@@ -57,6 +57,7 @@ public class VideoResponseMapper {
         response.setComment(video.getComment());
         response.setExported(Boolean.TRUE.equals(video.getExported()));
         response.setCloud(video.isInCloud());
+        response.setStreamable(video.isInCloud() && CloudAccounts.isS3(video.cloudSlot()));
         response.setTemporary(video.isInCloud() && !Boolean.TRUE.equals(video.getExported())
                 && tempDownloads.existsByVideoIdAndReleasedFalse(video.getId()));
         response.setLastWatchedAt(video.getLastWatchedAt());

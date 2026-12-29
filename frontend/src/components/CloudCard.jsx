@@ -6,6 +6,7 @@ import ConfirmModal from './ConfirmModal'
 import { leastLoaded } from './CloudTarget'
 import { Ring } from './Dash'
 import PinInput from './PinInput'
+import S3Form from './S3Form'
 import { formatBytes } from './StorageSection'
 
 function Step({ n, done, active, title, children }) {
@@ -68,18 +69,19 @@ function KeyBackup({ onSaved }) {
   )
 }
 
-/** Mise en place de Google Drive, étape par étape, puis état du compte. */
+/** Mise en place du cloud (Google Drive ou S3), étape par étape, puis état des comptes. */
 export default function CloudCard({ status, onStatus, onRefresh }) {
   const [waiting, setWaiting] = useState(null) // comptes qui marchaient déjà quand la connexion a été demandée
   const [showKey, setShowKey] = useState(false)
   const [askDisconnect, setAskDisconnect] = useState(null) // compte à déconnecter
+  const [s3, setS3] = useState(null) // formulaire S3 ouvert : {} pour un compte de plus, { account } pour en modifier un
   const refreshRef = useRef(onRefresh)
   refreshRef.current = onRefresh
 
   // Pendant l'autorisation (autre onglet), on guette la connexion.
   useEffect(() => {
     if (!waiting) return undefined
-    const added = status?.accounts?.find((a) => a.connected && !a.error && !waiting.includes(a.slot))
+    const added = status?.accounts?.find((a) => a.kind === 'google' && a.connected && !a.error && !waiting.includes(a.slot))
     if (added) { setWaiting(null); watchStorageJob(); toast.success('Google Drive connecté', { icon: '☁️', detail: added.label }); return undefined }
     const id = setInterval(() => refreshRef.current(), 2000)
     const stop = setTimeout(() => setWaiting(null), 15 * 60000)
@@ -100,6 +102,15 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
     }
   }
 
+  const reconnect = (a) => (a.kind === 's3' ? setS3({ account: a }) : connect(a.slot))
+
+  const savedS3 = (next, form) => {
+    toast.success(s3.account ? 'Compte S3 enregistré' : 'Compte S3 connecté', { icon: '☁️', detail: form.name || form.bucket })
+    setS3(null)
+    watchStorageJob()
+    onStatus(next)
+  }
+
   const disconnect = async () => {
     setAskDisconnect(null)
     onStatus(await api.post(`/cloud/disconnect?slot=${askDisconnect.slot}`))
@@ -113,9 +124,14 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
   return (
     <div className="st-card">
       <div className="st-card-title">
-        ☁ Google Drive
+        ☁ Comptes cloud
         {accounts.length > 1 && <span className="st-count">{accounts.length} comptes</span>}
-        {connected && <button type="button" className="st-link" onClick={() => connect()}>{waiting ? 'En attente de Google… (rouvrir)' : '＋ Ajouter un compte'}</button>}
+        {connected && (
+          <span className="cl-row-actions cl-add">
+            {hasClient && <button type="button" className="st-link" onClick={() => connect()}>{waiting ? 'En attente de Google… (rouvrir)' : '＋ Google Drive'}</button>}
+            <button type="button" className="st-link" onClick={() => setS3({})}>＋ S3</button>
+          </span>
+        )}
       </div>
 
       {keyMissing && <p className="cl-warn">⚠ La clé de chiffrement n’est plus là. Remets ta sauvegarde <code>ar44_cle_cloud.txt</code> dans <code>{status.dir}</code> pour pouvoir récupérer tes vidéos.</p>}
@@ -125,19 +141,22 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
             <div key={a.slot} className={`cl-account ${a.error || !a.connected ? 'off' : ''}`}>
               {a.limit > 0 ? <Ring pct={(a.used / a.limit) * 100} level={a.used / a.limit > 0.9 ? 'danger' : a.used / a.limit > 0.75 ? 'warn' : ''} size={54} /> : <span className="dash-tile-icon" aria-hidden="true">☁</span>}
               <div>
-                <b className="st-ellipsis">{a.label}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
+                <b className="st-ellipsis">{a.label}{a.kind === 's3' && <span className="st-loc cloud cl-lightest">S3</span>}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
                 <small className="st-muted">
                   {a.videos} vidéo{a.videos > 1 ? 's' : ''} · {formatBytes(a.bytes)}
                   {a.limit > 0 && ` · ${formatBytes(Math.max(0, a.limit - a.used))} libres sur ${formatBytes(a.limit)}`}
                 </small>
                 {(a.error || !a.connected) && <small className="cl-error">{a.error || 'Déconnecté : reconnecte-le pour récupérer ses vidéos'}</small>}
               </div>
-              {(a.error || !a.connected) && <button type="button" className="btn st-btn" onClick={() => connect(a.slot)}>Reconnecter</button>}
+              {(a.error || !a.connected) && <button type="button" className="btn st-btn" onClick={() => reconnect(a)}>Reconnecter</button>}
+              {a.kind === 's3' && a.connected && !a.error && <button type="button" className="st-link" onClick={() => setS3({ account: a })}>Modifier</button>}
               {a.connected && <button type="button" className="st-link" onClick={() => setAskDisconnect(a)}>Déconnecter</button>}
             </div>
           ))}
         </div>
       )}
+
+      {s3 && <S3Form key={s3.account?.slot ?? 'new'} account={s3.account} onSaved={savedS3} onClose={() => setS3(null)} />}
 
       {ready ? (
         <>
@@ -149,7 +168,8 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
         </>
       ) : !keyMissing && (
         <div className="cl-steps">
-          <Step n={1} done={hasClient} active={!hasClient} title="Créer l’accès dans Google Cloud (une seule fois)">
+          {!connected && !s3 && <p className="st-muted" style={{ margin: 0 }}>Suis les étapes pour Google Drive, ou <button type="button" className="cl-inline" onClick={() => setS3({})}>connecte un espace S3</button> (AWS, Cloudflare R2, Backblaze B2…).</p>}
+          <Step n={1} done={hasClient || connected} active={!hasClient && !connected} title="Créer l’accès dans Google Cloud (une seule fois)">
             <ol className="cl-guide">
               <li>Avec ton compte Google dédié, ouvre <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud</a> et crée un projet.</li>
               <li>Active l’<a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noreferrer">API Google Drive</a>.</li>
@@ -159,7 +179,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
             </ol>
             <button type="button" className="btn-secondary st-btn" onClick={onRefresh}>⟳ Vérifier</button>
           </Step>
-          <Step n={2} done={connected} active={hasClient && !connected} title="Connecter Google Drive">
+          <Step n={2} done={connected} active={hasClient && !connected} title={connected ? 'Compte cloud connecté' : 'Connecter Google Drive'}>
             <p className="st-muted">L’application ne verra que les fichiers qu’elle y met elle-même.</p>
             <button type="button" className="btn st-btn" onClick={() => connect()}>{waiting ? 'En attente de Google… (rouvrir)' : 'Connecter Google Drive'}</button>
           </Step>
@@ -170,7 +190,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
       )}
       <ConfirmModal
         open={!!askDisconnect}
-        title="Déconnecter Google Drive"
+        title="Déconnecter le compte cloud"
         confirmLabel="Déconnecter"
         text={`Déconnecter ${askDisconnect?.label} ? Les vidéos déjà envoyées y restent, mais tu devras te reconnecter pour les récupérer.`}
         onConfirm={disconnect}

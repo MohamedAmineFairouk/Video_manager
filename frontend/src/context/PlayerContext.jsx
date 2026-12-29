@@ -40,7 +40,7 @@ export function PlayerProvider({ children }) {
   }, [recoveredTick])
 
   // Vidéos du cloud ouvertes ou mises en file par l'utilisateur : téléchargées tout de suite, et retirées du
-  // PC quand le lecteur se ferme ou quand elles quittent la liste.
+  // PC quand le lecteur se ferme ou quand elles quittent la liste. Celles d'un compte S3 se lisent sans téléchargement.
   const { job } = useStorageJob()
   const [waitingIds, setWaitingIds] = useState(NO_IDS) // demandées, téléchargement pas encore lancé
   const [loadingIds, setLoadingIds] = useState(NO_IDS)
@@ -49,7 +49,7 @@ export function PlayerProvider({ children }) {
   const usedRef = useRef(false) // le serveur retient des vidéos pour ce lecteur
 
   const requestDownload = useCallback((videos) => {
-    const ids = videos.filter((v) => isOnlyInCloud(v) || v.temporary).map((v) => v.id)
+    const ids = videos.filter((v) => (isOnlyInCloud(v) && !v.streamable) || v.temporary).map((v) => v.id)
     if (ids.length) setWaitingIds((prev) => new Set([...prev, ...ids]))
   }, [])
 
@@ -58,6 +58,13 @@ export function PlayerProvider({ children }) {
   const next = isOpen && queue[index + 1] && !autoIds.has(queue[index + 1].id) ? queue[index + 1] : null
   useEffect(() => { if (current) requestDownload([current]) }, [current?.id])
   useEffect(() => { if (next) requestDownload([next]) }, [next?.id])
+  // Lue directement depuis le cloud : son début est demandé d'avance, une fois la vidéo actuelle bien lancée.
+  const upcoming = isOpen ? queue[index + 1] : null
+  useEffect(() => {
+    if (!upcoming?.streamable || !upcoming.exported) return undefined
+    const timer = setTimeout(() => api.post(`/videos/${upcoming.id}/prepare`).catch(() => {}), 10000)
+    return () => clearTimeout(timer)
+  }, [upcoming?.id])
 
   useEffect(() => {
     if (!isOpen || job || sendingRef.current || !waitingIds.size) return

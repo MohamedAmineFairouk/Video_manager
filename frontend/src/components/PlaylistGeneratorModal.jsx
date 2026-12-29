@@ -361,7 +361,7 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
                         <span className="gen-row-title" title={v.title}>{v.title || v.fileName || 'Vidéo sans titre'}</span>
                         <span className="gen-row-meta">
                           <StarRow value={starsOf(v)} />
-                          {isOnlyInCloud(v) && <span className="exported-badge" title="À télécharger depuis Google Drive">☁ Cloud</span>}
+                          {isOnlyInCloud(v) && <span className="exported-badge" title="À télécharger depuis le cloud">☁ Cloud</span>}
                           {v.viewCount ? <span className="gen-views">👁 {v.viewCount}</span> : <span className="gen-new">Jamais vue</span>}
                           {formatDuration(v.durationMs) && <span className="gen-duration">{formatDuration(v.durationMs)}</span>}
                         </span>

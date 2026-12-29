@@ -11,7 +11,7 @@ export default function StoragePage() {
       <Sidebar />
       <main className="content dash">
         <PageHeader />
-        <PageHero icon="💾" title="Stockage et cloud" subtitle="Ton PC, tes comptes Google Drive et les nouvelles vidéos">
+        <PageHero icon="💾" title="Stockage et cloud" subtitle="Ton PC, tes comptes cloud et les nouvelles vidéos">
           <NewVideosButton />
         </PageHero>
 

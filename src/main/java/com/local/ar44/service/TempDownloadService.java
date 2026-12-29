@@ -30,14 +30,14 @@ public class TempDownloadService {
     private final TempDownloadRepository temps;
     private final VideoRepository videos;
     private final StorageService storage;
-    private final GoogleDrives drives;
+    private final CloudAccounts drives;
     private final AtomicBoolean asked = new AtomicBoolean();
     // Lecteurs ouverts -> contrôles passés sans nouvelles. Compter les contrôles plutôt que l'heure évite de
     // croire un lecteur fermé quand le PC sort de veille.
     private final Map<Long, Integer> players = new ConcurrentHashMap<>();
     private volatile int cleaned; // depuis le démarrage
 
-    public TempDownloadService(TempDownloadRepository temps, VideoRepository videos, StorageService storage, GoogleDrives drives) {
+    public TempDownloadService(TempDownloadRepository temps, VideoRepository videos, StorageService storage, CloudAccounts drives) {
         this.temps = temps;
         this.videos = videos;
         this.storage = storage;
@@ -102,7 +102,7 @@ public class TempDownloadService {
             boolean leaves = v != null && !Boolean.TRUE.equals(v.getExported()) && v.isInCloud() && storage.hasLocalFile(v)
                     && !temps.existsByVideoIdAndReleasedFalse(id); // demandée aussi ailleurs (playlist, autre lecteur)
             if (leaves && !drives.of(v).exists(v.getCloudFileId(), CloudCrypto.encryptedSize(v.getCloudSize()))) {
-                log.warn("[CLOUD] Vidéo {} gardée sur le PC : sa copie n'est plus dans Google Drive", id);
+                log.warn("[CLOUD] Vidéo {} gardée sur le PC : sa copie n'est plus dans le cloud", id);
                 leaves = false;
             }
             if (leaves) {

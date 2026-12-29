@@ -22,7 +22,7 @@ import java.util.concurrent.*;
  * Une vidéo à la fois, sur le même fil que les autres opérations de stockage (qui passent entre deux envois).
  * Rien ne part hors des moments permis (tout de suite, plage horaire ou à la main) : un envoi en cours s'arrête
  * alors, et reprend au même endroit la fois suivante.
- * Selon le problème : Google injoignable, la file attend et réessaie seule ; compte, clé ou place, elle se
+ * Selon le problème : cloud injoignable, la file attend et réessaie seule ; compte, clé ou place, elle se
  * met en pause jusqu'à « Reprendre » ; vidéo en cause, celle-ci est mise de côté et les autres continuent.
  */
 @Slf4j
@@ -34,7 +34,7 @@ public class CloudQueueService {
     private final CloudQueueRepository queue;
     private final VideoRepository videos;
     private final StorageService storage;
-    private final GoogleDrives drives;
+    private final CloudAccounts drives;
     private final CloudKeyService keys;
     private final AppConfigService config;
     private final TransferMeter meter;
@@ -82,13 +82,13 @@ public class CloudQueueService {
         Blocked(String message) { super(message); }
     }
 
-    /** Google est injoignable pour l'instant. */
+    /** Le cloud est injoignable pour l'instant. */
     private static class Offline extends IOException {
         Offline(String message) { super(message); }
     }
 
     public CloudQueueService(CloudQueueRepository queue, VideoRepository videos, StorageService storage,
-                             GoogleDrives drives, CloudKeyService keys, AppConfigService config, TransferMeter meter,
+                             CloudAccounts drives, CloudKeyService keys, AppConfigService config, TransferMeter meter,
                              KeepAwake keepAwake, TempDownloadRepository temps, TempDownloadService tempService) {
         this.queue = queue;
         this.videos = videos;
@@ -250,12 +250,12 @@ public class CloudQueueService {
         if (added > 0) {
             try {
                 long free = 0;
-                for (GoogleDriveService d : target == null ? drives.connected() : List.of(drives.get(target))) {
-                    long f = d.account().free();
+                for (CloudAccount d : target == null ? drives.connected() : List.of(drives.get(target))) {
+                    long f = d.usage().free();
                     free = f == Long.MAX_VALUE || free == Long.MAX_VALUE ? Long.MAX_VALUE : free + f;
                 }
                 if (needed + added > free) {
-                    throw new IllegalArgumentException("Pas assez de place dans Google Drive : il faut " + StorageService.human(needed + added)
+                    throw new IllegalArgumentException("Pas assez de place dans le cloud : il faut " + StorageService.human(needed + added)
                             + (needed > 0 ? " avec la file d'attente" : "") + ", il reste " + StorageService.human(free) + ".");
                 }
             } catch (IOException e) {
@@ -298,7 +298,7 @@ public class CloudQueueService {
             queue.findByVideoId(id).ifPresent(queue::delete);
             sendNow.remove(id);
             if (id.equals(currentId)) cancelled = id;
-            else storage.forgetStarted(id);
+            else storage.abandonStarted(id);
         }
         resume();
         return status();
@@ -424,7 +424,7 @@ public class CloudQueueService {
             schedule(0); // continue après l'opération en attente, ou à la prochaine occasion
             return;
         }
-        if (problem instanceof CancellationException) storage.forgetStarted(item.getVideoId());
+        if (problem instanceof CancellationException) storage.abandonStarted(item.getVideoId());
         sendNow.remove(item.getVideoId());
         // Relue : elle a pu être retirée, ou remise en file avec une autre option, pendant l'envoi.
         CloudQueueItem fresh = queue.findById(item.getId()).orElse(null);
@@ -451,7 +451,7 @@ public class CloudQueueService {
         Long id = item.getVideoId();
         Video v = videos.findById(id).orElse(null);
         if (v == null) { // vidéo supprimée depuis
-            storage.forgetStarted(id);
+            storage.abandonStarted(id);
             return;
         }
         if (Boolean.TRUE.equals(v.getExported()) && !storage.hasLocalFile(v)) {
@@ -484,13 +484,13 @@ public class CloudQueueService {
                 temps.deleteByVideoId(id);
             }
             sent++;
-            log.warn("[CLOUD] Vidéo {} {} Google Drive", id, fresh.isKeepLocal() ? "copiée dans" : "expédiée dans");
+            log.warn("[CLOUD] Vidéo {} {} {}", id, fresh.isKeepLocal() ? "copiée dans" : "expédiée dans", drives.get(account).label());
         } catch (CancellationException | StorageService.PausedException e) {
             throw e;
-        } catch (GoogleDriveService.OfflineException e) {
+        } catch (CloudAccount.OfflineException e) {
             throw new Offline(e.getMessage());
         } catch (Exception e) {
-            // La vidéo, ou Google ? account() lève Offline ou Blocked si c'est Google.
+            // La vidéo, ou le cloud ? account() lève Offline ou Blocked si c'est le cloud.
             if (needed(v) > account(account).free()) throw new Blocked(e.getMessage());
             meter.file(true, account, false);
             throw e;
@@ -506,16 +506,16 @@ public class CloudQueueService {
         long[] begun = storage.startedUpload(v);
         if (begun != null && drives.get((int) begun[0]).isConnected()) return (int) begun[0];
         if (item.getAccount() != null) {
-            GoogleDriveService d = drives.get(item.getAccount());
+            CloudAccount d = drives.get(item.getAccount());
             if (!d.isConnected()) throw new IOException("le compte choisi, " + d.label() + ", n'est pas connecté");
             return d.slot();
         }
-        GoogleDriveService.Account best = null;
+        CloudAccount.Usage best = null;
         int slot = 0;
         IOException problem = null;
-        for (GoogleDriveService d : drives.connected()) {
+        for (CloudAccount d : drives.connected()) {
             try {
-                GoogleDriveService.Account a = account(d.slot());
+                CloudAccount.Usage a = account(d.slot());
                 if (best == null || better(a, best, needed(v))) {
                     best = a;
                     slot = d.slot();
@@ -524,20 +524,20 @@ public class CloudQueueService {
                 if (problem == null || e instanceof Offline) problem = e;
             }
         }
-        if (best == null) throw problem == null ? new Blocked("Connecte d'abord Google Drive.") : problem;
+        if (best == null) throw problem == null ? new Blocked("Connecte d'abord un compte cloud.") : problem;
         return slot;
     }
 
-    private static boolean better(GoogleDriveService.Account a, GoogleDriveService.Account b, long size) {
+    private static boolean better(CloudAccount.Usage a, CloudAccount.Usage b, long size) {
         boolean fits = a.free() >= size;
         if (fits != (b.free() >= size)) return fits;
         return fits ? a.load() < b.load() : a.free() > b.free();
     }
 
-    private GoogleDriveService.Account account(int slot) throws IOException {
+    private CloudAccount.Usage account(int slot) throws IOException {
         try {
-            return drives.get(slot).account();
-        } catch (GoogleDriveService.DriveException e) {
+            return drives.get(slot).usage();
+        } catch (CloudAccount.ServiceException e) {
             if (e.status == 429 || e.status >= 500) throw new Offline(e.getMessage());
             throw new Blocked(e.getMessage());
         } catch (IOException e) {
@@ -546,7 +546,7 @@ public class CloudQueueService {
     }
 
     private void checkReady() {
-        if (!drives.isConnected()) throw new IllegalArgumentException("Connecte d'abord Google Drive.");
+        if (!drives.isConnected()) throw new IllegalArgumentException("Connecte d'abord un compte cloud.");
         if (keys.isMissing()) throw new IllegalArgumentException("La clé de chiffrement est absente : remets-la dans " + drives.dir());
         if (!keys.isSaved()) throw new IllegalArgumentException("Sauvegarde d'abord la clé de chiffrement.");
     }

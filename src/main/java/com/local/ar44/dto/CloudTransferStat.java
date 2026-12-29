@@ -5,7 +5,7 @@ import lombok.Data;
 
 import java.time.LocalDateTime;
 
-/** Transferts avec un compte Google Drive pendant une heure, dans un sens. */
+/** Transferts avec un compte cloud pendant une heure, dans un sens. */
 @Entity
 @Data
 @Table(uniqueConstraints = @UniqueConstraint(columnNames = {"hour_at", "upload", "account"}))

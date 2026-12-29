@@ -16,10 +16,10 @@ const NONE = new Set()
 const VIEWS = {
   pc: { icon: '💻', label: 'Sur le PC', places: [
     { key: 'all', label: 'Toutes', test: () => true },
-    { key: 'both', label: '☁ Déjà dans un Drive', test: (v) => v.cloud },
+    { key: 'both', label: '☁ Déjà dans le cloud', test: (v) => v.cloud },
     { key: 'only', label: '🔒 PC seulement', test: (v) => !v.cloud },
   ] },
-  cloud: { icon: '☁️', label: 'Dans les Drive' },
+  cloud: { icon: '☁️', label: 'Dans le cloud' },
 }
 
 // Colonnes triables. Le premier clic donne le sens le plus utile pour faire de la place.
@@ -36,7 +36,7 @@ const normalize = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, 
 const plural = (n, one = 'vidéo') => `${n} ${one}${n > 1 ? 's' : ''}`
 const sum = (list) => list.reduce((a, v) => a + v.size, 0)
 
-/** Place libre dans chaque Drive, file d'attente déduite, remplie comme le fait le serveur (le moins chargé d'abord). */
+/** Place libre dans chaque compte, file d'attente déduite, remplie comme le fait le serveur (le moins chargé d'abord). */
 function driveRoom(accounts, pendingBytes) {
   const room = accounts.map((a) => ({ used: a.used, limit: a.limit > 0 ? a.limit : Infinity }))
   const put = (bytes) => {
@@ -56,12 +56,14 @@ function driveRoom(accounts, pendingBytes) {
   return put
 }
 
+const KIND = { google: 'Google Drive', s3: 'S3' }
+
 export default function SpaceSection() {
   const [data, setData] = useState(null) // { overview, videos }
   const [cloud, setCloud] = useState(null)
   const [error, setError] = useState('')
   const [view, setView] = useState('pc')
-  const [place, setPlace] = useState('all') // clé de VIEWS.pc.places, ou numéro du Drive
+  const [place, setPlace] = useState('all') // clé de VIEWS.pc.places, ou numéro du compte
   const [skipFavorites, setSkipFavorites] = useState(true)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState({ key: 'views', dir: 1 })
@@ -92,16 +94,17 @@ export default function SpaceSection() {
   const queued = useMemo(() => new Set(queuedKey.split(',').map(Number)), [queuedKey])
   const accounts = (cloud?.accounts || []).filter((a) => a.connected && !a.error)
   const cloudReady = !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && accounts.length > 0
-  const accountLabel = (slot) => cloud?.accounts.find((a) => a.slot === slot)?.label || `Google Drive ${slot}`
+  const accountKind = (slot) => (cloud?.accounts.find((a) => a.slot === slot)?.kind === 's3' ? 'S3' : 'Drive')
+  const accountLabel = (slot) => cloud?.accounts.find((a) => a.slot === slot)?.label || `Compte ${slot}`
 
   // Sur le PC, prêtes à partir. Les temporaires s'en vont déjà toutes seules.
   const onPc = useMemo(() => (data?.videos || []).filter((v) => v.onPc && !v.temporary && !queued.has(v.id) && !(skipFavorites && v.favorite)), [data, queued, skipFavorites])
   const away = useMemo(() => (data?.videos || []).filter((v) => v.exported && v.cloud), [data])
-  const ready = onPc.filter((v) => v.cloud) // copie à jour dans un Drive : rien à envoyer
+  const ready = onPc.filter((v) => v.cloud) // copie à jour dans le cloud : rien à envoyer
 
   const base = view === 'pc' ? onPc : away
   const places = view === 'pc' ? VIEWS.pc.places
-    : [{ key: 'all', label: 'Tous les Drive', test: () => true }, ...(cloud?.accounts || []).map((a) => ({ key: a.slot, label: `☁ ${a.label}`, test: (v) => v.account === a.slot }))]
+    : [{ key: 'all', label: 'Tous les comptes', test: () => true }, ...(cloud?.accounts || []).map((a) => ({ key: a.slot, label: `☁ ${a.label}`, test: (v) => v.account === a.slot }))]
   const test = (places.find((p) => p.key === place) || places[0]).test
   const words = normalize(search).split(/\s+/).filter(Boolean)
   const column = COLUMNS.find((c) => c.key === sort.key)
@@ -118,7 +121,7 @@ export default function SpaceSection() {
   const show = (next) => { setView(next); setPlace('all'); setSelected(NONE) }
   const sortBy = (c) => setSort((s) => ({ key: c.key, dir: s.key === c.key ? -s.dir : c.dir }))
 
-  // Coche les vidéos dans l'ordre du tableau jusqu'à l'objectif, en sautant celles qui ne tiennent dans aucun Drive.
+  // Coche les vidéos dans l'ordre du tableau jusqu'à l'objectif, en sautant celles qui ne tiennent dans aucun compte.
   const pickGoal = () => {
     const put = driveRoom(accounts, queue?.pendingBytes || 0)
     const ids = new Set()
@@ -130,7 +133,7 @@ export default function SpaceSection() {
       bytes += v.size
     }
     setSelected(ids)
-    if (bytes < goal * GB) toast.info(`${formatBytes(bytes)} au maximum avec cette liste`, { icon: '⚖️', detail: 'Tes Drive n’ont pas la place pour le reste : ajoute un compte dans Stockage et cloud, ou change les filtres.', duration: 9000 })
+    if (bytes < goal * GB) toast.info(`${formatBytes(bytes)} au maximum avec cette liste`, { icon: '⚖️', detail: 'Tes comptes cloud n’ont pas la place pour le reste : ajoute un compte dans Stockage et cloud, ou change les filtres.', duration: 9000 })
   }
 
   const free = async (list) => {
@@ -142,7 +145,7 @@ export default function SpaceSection() {
       if (now.length) await sendCloudQueueNow(now) // rien à envoyer : inutile d'attendre l'heure des envois
       setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
       const later = ids.length - now.length
-      toast.success(`${plural(ids.length)} en route`, { icon: '🧹', detail: [now.length && `${now.length} déjà dans un Drive : retirée${now.length > 1 ? 's' : ''} du PC maintenant`, later && `${later} à envoyer. ${queueDelayText() || ''}`].filter(Boolean).join('\n') })
+      toast.success(`${plural(ids.length)} en route`, { icon: '🧹', detail: [now.length && `${now.length} déjà dans le cloud : retirée${now.length > 1 ? 's' : ''} du PC maintenant`, later && `${later} à envoyer. ${queueDelayText() || ''}`].filter(Boolean).join('\n') })
     } catch (e) {
       toast.error(e.message || 'Opération impossible')
     }
@@ -164,7 +167,7 @@ export default function SpaceSection() {
   const pickedNew = picked.filter((v) => !v.cloud)
   const put = driveRoom(accounts, queue?.pendingBytes || 0)
   const tooBig = view === 'pc' && pickedNew.length > 0 && !pickedNew.map((v) => put(v.size * 1.001)).every(Boolean)
-  const why = !cloudReady ? 'Connecte d’abord Google Drive dans la page Stockage et cloud' : undefined
+  const why = !cloudReady ? 'Connecte d’abord un compte cloud dans la page Stockage et cloud' : undefined
   const freeing = toFree ? toFree.filter((v) => !v.cloud).length : 0
 
   return (
@@ -180,7 +183,7 @@ export default function SpaceSection() {
         />
         {accounts.filter((a) => a.limit > 0).map((a) => (
           <DiskGauge
-            key={a.slot} title={`Drive ${a.slot} · ${plural(a.videos)}`} icon="☁"
+            key={a.slot} title={`${KIND[a.kind]} · ${plural(a.videos)}`} icon="☁"
             disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
             segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
           />
@@ -192,7 +195,7 @@ export default function SpaceSection() {
           <span className="cl-bar-icon">⚡</span>
           <div>
             <b>{formatBytes(sum(ready))} à libérer tout de suite</b>
-            <span className="st-muted">{plural(ready.length)} du PC {ready.length > 1 ? 'ont' : 'a'} déjà une copie dans un Drive : rien à envoyer{skipFavorites && ' (favorites non comptées)'}</span>
+            <span className="st-muted">{plural(ready.length)} du PC {ready.length > 1 ? 'ont' : 'a'} déjà une copie dans le cloud : rien à envoyer{skipFavorites && ' (favorites non comptées)'}</span>
           </div>
           <button type="button" className="btn-secondary st-btn" onClick={() => { show('pc'); setPlace('both') }}>Voir</button>
           <button type="button" className="btn st-btn" disabled={!cloudReady} title={why} onClick={() => setToFree(ready)}>🧹 Libérer</button>
@@ -257,13 +260,13 @@ export default function SpaceSection() {
                     <td className="sp-seen">{lastSeenLabel(v.lastWatchedAt)}</td>
                     <td className="sp-stars"><Stars level={v.sourceIndex} /></td>
                     <td className="sp-size">{formatBytes(v.size)}</td>
-                    <td className="sp-place"><span className={`st-loc ${v.cloud ? 'cloud' : 'off'}`} title={v.cloud ? accountLabel(v.account) : 'Aucune copie dans un Drive'}>{v.cloud ? `${view === 'pc' ? '💻 + ' : ''}☁ Drive ${v.account}` : '💻 PC seulement'}</span></td>
+                    <td className="sp-place"><span className={`st-loc ${v.cloud ? 'cloud' : 'off'}`} title={v.cloud ? accountLabel(v.account) : 'Aucune copie dans le cloud'}>{v.cloud ? `${view === 'pc' ? '💻 + ' : ''}☁ ${accountKind(v.account)} ${v.account}` : '💻 PC seulement'}</span></td>
                     <td onClick={(e) => e.stopPropagation()}>
                       <span className="cl-row-actions">
                         <button type="button" className="st-row-btn" title={view === 'pc' ? 'Regarder' : 'Regarder : téléchargée puis retirée du PC à la fermeture du lecteur'} onClick={() => openPlayer([v], 0)}>▶</button>
                         <button type="button" className="st-row-btn" title="Ajouter à la liste de lecture actuelle" onClick={() => addToQueue(v)}>➕</button>
                         {view === 'pc'
-                          ? <button type="button" className="st-row-btn" disabled={!cloudReady} title={why || (v.cloud ? 'Retirer du PC (elle reste dans le Drive)' : 'Envoyer dans un Drive puis retirer du PC')} onClick={() => setToFree([v])}>🧹</button>
+                          ? <button type="button" className="st-row-btn" disabled={!cloudReady} title={why || (v.cloud ? 'Retirer du PC (elle reste dans le cloud)' : 'Envoyer dans le cloud puis retirer du PC')} onClick={() => setToFree([v])}>🧹</button>
                           : <button type="button" className="st-row-btn" disabled={!cloudReady || !!job} title="Remettre sur le PC pour de bon" onClick={() => recover([v])}>📥</button>}
                       </span>
                     </td>
@@ -277,7 +280,7 @@ export default function SpaceSection() {
 
         {picked.length > 0 && (
           <div className="st-footer show">
-            <span><b>{picked.length}</b> sélectionnée{picked.length > 1 ? 's' : ''} · <b>{formatBytes(sum(picked))}</b>{pickedNew.length > 0 && view === 'pc' && <span className={tooBig ? 'cl-error' : 'st-muted'}> · {tooBig ? 'pas assez de place dans tes Drive' : `${formatBytes(sum(pickedNew))} à envoyer`}</span>}</span>
+            <span><b>{picked.length}</b> sélectionnée{picked.length > 1 ? 's' : ''} · <b>{formatBytes(sum(picked))}</b>{pickedNew.length > 0 && view === 'pc' && <span className={tooBig ? 'cl-error' : 'st-muted'}> · {tooBig ? 'pas assez de place dans tes comptes cloud' : `${formatBytes(sum(pickedNew))} à envoyer`}</span>}</span>
             <button type="button" className="btn-secondary st-btn" onClick={() => setSelected(NONE)}>Désélectionner</button>
             {view === 'pc'
               ? <button type="button" className="btn st-btn" disabled={!cloudReady || tooBig} title={why} onClick={() => setToFree(picked)}>🧹 Libérer</button>
@@ -290,7 +293,7 @@ export default function SpaceSection() {
         open={!!toFree}
         title="Libérer de la place sur le PC"
         confirmLabel="🧹 Libérer"
-        text={toFree ? `${plural(toFree.length)} (${formatBytes(sum(toFree))}) ${toFree.length > 1 ? 'vont quitter' : 'va quitter'} le PC et ${toFree.length > 1 ? 'resteront' : 'restera'} seulement dans Google Drive. ${freeing ? `${freeing} ${freeing > 1 ? 'seront d’abord envoyées' : 'sera d’abord envoyée'} et vérifiée${freeing > 1 ? 's' : ''}. ` : ''}Si tu perds le compte Google ou la clé de chiffrement, elles seront perdues.` : ''}
+        text={toFree ? `${plural(toFree.length)} (${formatBytes(sum(toFree))}) ${toFree.length > 1 ? 'vont quitter' : 'va quitter'} le PC et ${toFree.length > 1 ? 'resteront' : 'restera'} seulement dans le cloud. ${freeing ? `${freeing} ${freeing > 1 ? 'seront d’abord envoyées' : 'sera d’abord envoyée'} et vérifiée${freeing > 1 ? 's' : ''}. ` : ''}Si tu perds le compte cloud ou la clé de chiffrement, elles seront perdues.` : ''}
         onConfirm={() => free(toFree)}
         onCancel={() => setToFree(null)}
       />

@@ -21,10 +21,10 @@ public class CloudKeyService {
     private static final String SAVED_FILE = "cle_sauvegardee.txt";
     private static final String PREFIX = "AR44-CLE:";
 
-    private final GoogleDrives drive;
+    private final CloudAccounts drive;
     private final VideoRepository videoRepository;
 
-    public CloudKeyService(GoogleDrives drive, VideoRepository videoRepository) {
+    public CloudKeyService(CloudAccounts drive, VideoRepository videoRepository) {
         this.drive = drive;
         this.videoRepository = videoRepository;
     }

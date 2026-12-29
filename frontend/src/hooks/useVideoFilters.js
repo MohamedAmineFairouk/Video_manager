@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 
 export const UNKNOWN_CREATOR = '__unknown__'
 
-// Où se trouve la vidéo. exported = plus sur ce PC ; cloud = copie à jour dans Google Drive.
+// Où se trouve la vidéo. exported = plus sur ce PC ; cloud = copie à jour dans le cloud.
 // Une vidéo présente aux deux endroits compte donc dans « cloud » et dans « pc ».
 const LOCATIONS = {
   cloud: (v) => !!v.cloud,

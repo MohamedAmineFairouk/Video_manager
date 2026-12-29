@@ -15,19 +15,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Comptes Google Drive : connexion, clé de chiffrement, envoi (la récupération passe par /api/storage/reintegrate). */
+/** Comptes cloud (Google Drive, S3) : connexion, clé de chiffrement, envoi (la récupération passe par /api/storage/reintegrate). */
 @RestController
 @RequestMapping("/api/cloud")
 public class CloudController {
 
-    private final GoogleDrives drives;
+    private final CloudAccounts drives;
     private final CloudKeyService keys;
     private final StorageService storage;
     private final AppConfigService config;
     private final CloudQueueService queue;
     private final TransferMeter meter;
 
-    public CloudController(GoogleDrives drives, CloudKeyService keys, StorageService storage, AppConfigService config,
+    public CloudController(CloudAccounts drives, CloudKeyService keys, StorageService storage, AppConfigService config,
                            CloudQueueService queue, TransferMeter meter) {
         this.meter = meter;
         this.drives = drives;
@@ -51,16 +51,17 @@ public class CloudController {
         long used = 0, limit = 0;
         boolean unlimited = false, reachable = false;
         String error = null;
-        for (GoogleDriveService d : drives.known()) {
+        for (CloudAccount d : drives.known()) {
             Map<String, Object> a = new LinkedHashMap<>();
             long[] content = contents.getOrDefault(d.slot(), new long[2]);
             a.put("slot", d.slot());
+            a.put("kind", d.kind());
             a.put("connected", d.isConnected());
             a.put("videos", content[0]);
             a.put("bytes", content[1]);
             if (d.isConnected()) {
                 try {
-                    GoogleDriveService.Account info = d.account();
+                    CloudAccount.Usage info = d.usage();
                     a.put("used", info.used());
                     a.put("limit", info.limit());
                     used += info.used();
@@ -73,6 +74,7 @@ public class CloudController {
                 }
             }
             a.put("label", d.label());
+            a.put("s3", drives.s3Place(d.slot())); // pour préremplir le formulaire, sans les clés
             accounts.add(a);
         }
         m.put("accounts", accounts);
@@ -110,6 +112,19 @@ public class CloudController {
         return ResponseEntity.status(ok ? 200 : 400).body("<!doctype html><meta charset=utf-8><title>Ar44</title>"
                 + "<body style='background:#111;color:#eee;font:18px system-ui;display:grid;place-items:center;height:90vh;text-align:center'><p>"
                 + (ok ? "✅ " : "⚠️ ") + HtmlUtils.htmlEscape(message) + "</p>");
+    }
+
+    /** Ajoute, reconnecte ou modifie un compte S3 ; l'accès est essayé avant d'être gardé. */
+    @PostMapping("/s3")
+    public ResponseEntity<?> connectS3(@RequestBody CloudAccounts.S3Form body, HttpServletRequest request) {
+        if (!isLocal(request)) return ResponseEntity.status(403).body("À faire depuis le PC où tourne l'application.");
+        try {
+            drives.connectS3(body);
+            queue.resume();
+            return ResponseEntity.ok(status());
+        } catch (IOException | IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
     }
 
     @PostMapping("/disconnect")

@@ -27,7 +27,7 @@ export function formatEta(seconds) {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`
 }
 
-/** File d'attente des envois vers Google Drive : avancement, pause et reprise, vidéos en échec. */
+/** File d'attente des envois vers le cloud : avancement, pause et reprise, vidéos en échec. */
 export default function CloudQueue() {
   const { queue } = useStorageJob()
   const [busy, setBusy] = useState(false)
