@@ -171,7 +171,7 @@ const VideoCard = forwardRef(function VideoCard({
 
   if (layout === 'list') {
     return (
-      <div ref={ref} className={`video-list-item ${dragStateClass} ${video.exported ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
+      <div ref={ref} className={`video-list-item ${dragStateClass} ${video.exported && !video.streamable ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
         {menuNode}
         {draggable && <DragHandle />}
         {selectable && (
@@ -258,7 +258,7 @@ const VideoCard = forwardRef(function VideoCard({
       : null
 
   return (
-    <div ref={ref} className={`video-card ${dragStateClass} ${video.exported ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
+    <div ref={ref} className={`video-card ${dragStateClass} ${video.exported && !video.streamable ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
       {menuNode}
       {draggable && (
         <div className="drag-handle drag-handle-grid" title="Glisser pour réordonner">⠿</div>
@@ -287,6 +287,7 @@ const VideoCard = forwardRef(function VideoCard({
         <HoverStoryboard videoId={video.id} active={hovering} />
       </div>
       <div className="video-overlay">
+        {video.exported && video.streamable && <span className="s3-mark" title="Dans le S3 : lue directement, sans téléchargement">📡</span>}
         <div className="video-title" title={video.title}>{video.title}</div>
         <div className="video-meta">
           <CreatorBadges creators={video.creators} />

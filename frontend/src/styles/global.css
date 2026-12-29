@@ -1653,6 +1653,19 @@ button, input, select {
 
 /* Filtres à choix multiple : bouton « + » pour afficher toute la liste */
 
+/* Seulement dans le S3 : lisible, donc image normale, avec un repère à droite, juste au-dessus du titre. */
+.s3-mark {
+    position: absolute; right: 8px; bottom: calc(100% - 10px);
+    width: 32px; height: 32px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 50%;
+    font-size: 15px;
+    background: rgba(0, 0, 0, 0.6);
+    border: 1px solid rgba(251, 191, 36, 0.6);
+}
+/* Petites cartes : à gauche de la durée, pour ne pas la couvrir */
+.video-grid[data-size="small"] .s3-mark { right: 46px; width: 22px; height: 22px; font-size: 11px; }
+
 /* ---------- Vidéos exportées sur un autre disque ---------- */
 .exported-badge {
     display: inline-flex;

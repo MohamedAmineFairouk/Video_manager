@@ -98,7 +98,7 @@ export default function QueueSearch({ onClose }) {
                 <div className="up-next-meta up-next-stats">
                   <span className="up-next-stars">{'★'.repeat(levelToFilledStars(v.sourceIndex))}</span>
                   {v.archived && <span title="Archivée">📦</span>}
-                  {v.exported && <span className="exported-badge" title={v.cloud ? 'Dans le cloud : téléchargée dès que tu l’ajoutes' : 'Fichier exporté sur un autre disque : à réintégrer pour la lire'}>{v.cloud ? '☁ Cloud' : '📤 Exportée'}</span>}
+                  {v.exported && <span className="exported-badge" title={v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée dès que tu l’ajoutes' : 'Fichier exporté sur un autre disque : à réintégrer pour la lire'}>{v.streamable ? '📡 S3' : v.cloud ? '☁ Drive' : '📤 Exportée'}</span>}
                   {aheadIds.has(v.id) && <span className="queue-search-in">✓ Dans la liste</span>}
                 </div>
                 {v.tags?.length > 0 && (
