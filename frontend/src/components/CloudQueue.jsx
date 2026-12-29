@@ -83,13 +83,14 @@ export default function CloudQueue() {
       <div className="cq-list">
         {items.map((v) => (
           <div key={v.id} className={`cq-row ${v.status}`}>
-            <span title={v.keepLocal ? 'Copier : gardée aussi sur le PC' : 'Expédier : supprimée du PC après vérification'}>{v.keepLocal ? '☁️' : '🚀'}</span>
+            <span title={v.keepLocal ? 'Gardée aussi sur le PC' : 'Retirée du PC après vérification'}>{v.keepLocal ? '💻' : '🚀'}</span>
             <div className="cq-main">
               <span className="st-ellipsis" title={v.title}>{v.title}</span>
               {v.status === 'running' && <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>}
               {v.status === 'error' && <small className="cq-error">{v.error}</small>}
             </div>
-            <span className="st-muted">{v.status === 'running' ? `${Math.round(pct)} % · ` : v.status === 'pending' ? (v.sentBytes > 0 && v.size ? `reprendra à ${Math.floor((v.sentBytes / v.size) * 100)} % · ` : v.now ? 'juste après · ' : 'en attente · ') : ''}{formatBytes(v.size)}</span>
+            <span className="st-loc cloud" title={v.move ? 'Déplacée : retirée de son cloud actuel une fois arrivée' : undefined}>{v.move ? (v.to === 's3' ? '☁ Drive → 📡 S3' : '📡 S3 → ☁ Drive') : v.to === 's3' ? '📡 S3' : '☁ Drive'}</span>
+            <span className="st-muted">{v.fetching && 'récupération · '}{v.status === 'running' ? `${Math.round(pct)} % · ` : v.status === 'pending' ? (v.sentBytes > 0 && v.size ? `reprendra à ${Math.floor((v.sentBytes / v.size) * 100)} % · ` : v.now ? 'juste après · ' : 'en attente · ') : ''}{formatBytes(v.size)}</span>
             {v.status === 'pending' && !v.now && <button type="button" className="st-row-btn" disabled={busy} title="Envoyer celle-ci sans attendre" onClick={() => act(sendCloudQueueNow, [v.id])}>▶</button>}
             {v.status === 'error' && <button type="button" className="st-row-btn" disabled={busy} title="Réessayer" onClick={() => act(retryCloudQueue, [v.id])}>↻</button>}
             <button type="button" className="st-row-btn" disabled={busy} title={v.status === 'running' ? 'Arrêter cet envoi (la vidéo reste sur le PC)' : 'Retirer de la file (la vidéo reste sur le PC)'} onClick={() => act(removeFromCloudQueue, [v.id])}>✕</button>

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import { downloadForPlaylist, isOnlyInCloud, keepOnPc, useStorageJob } from '../storageJob'
 import { toast } from '../toast'
+import DownloadTime from './DownloadTime'
 import { formatSpeed } from './CloudQueue'
 import { formatBytes } from './StorageSection'
 
@@ -12,7 +13,7 @@ import { formatBytes } from './StorageSection'
 export default function CloudDownloadBar({ videos, playlistId }) {
   const { job, queue } = useStorageJob()
   const [sizes, setSizes] = useState({})
-  const targets = useMemo(() => videos.filter(isOnlyInCloud), [videos])
+  const targets = useMemo(() => videos.filter((v) => isOnlyInCloud(v) && !v.streamable), [videos]) // un S3 se lit sans télécharger
   const temporary = useMemo(() => videos.filter((v) => v.temporary && !v.exported), [videos])
   const downloading = job?.kind === 'reintegrate'
 
@@ -32,10 +33,10 @@ export default function CloudDownloadBar({ videos, playlistId }) {
         <div className="cl-bar">
           <span className="cl-bar-icon">☁️</span>
           <div>
-            <b>{downloading ? `Téléchargement ${job.done}/${job.total}` : `${targets.length} vidéo${s} dans le cloud`}</b>
+            <b>{downloading ? `Téléchargement ${job.done}/${job.total}` : `${targets.length} vidéo${s} dans un Drive`}</b>
             {downloading
               ? <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>
-              : <span className="st-muted">{bytes > 0 && `${formatBytes(bytes)} · `}téléchargée{s} pour cette playlist, puis retirée{s} du PC quand tu la supprimes</span>}
+              : <span className="st-muted">{bytes > 0 && !job && <><DownloadTime ids={targets.map((v) => v.id)} job={null} /> · </>}téléchargée{s} pour cette playlist, puis retirée{s} du PC quand tu la supprimes</span>}
           </div>
           {downloading
             ? <span className="st-muted">{speed > 0 && `↓ ${formatSpeed(speed)} · `}{formatBytes(job.bytesDone)} / {formatBytes(job.bytesTotal)}</span>

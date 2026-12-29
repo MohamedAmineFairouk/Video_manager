@@ -14,6 +14,7 @@ import AudioLevelerControl from './AudioLevelerControl'
 import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
 import { queueDelayText, sendToCloudQueue, useStorageJob } from '../storageJob'
+import DownloadTime from './DownloadTime'
 import ExportDialog from './ExportDialog'
 
 const VOLUME_STORAGE_KEY = 'ar44.player.volume'
@@ -96,7 +97,7 @@ export default function VideoPlayerModal() {
   const isAway = !!video?.exported && reintegration !== 'done' // plus sur ce PC
   const isExported = isAway && !video.streamable // rien à lire tant qu'elle n'est pas revenue
   // Mise en file depuis le cloud : son téléchargement est déjà lancé (voir PlayerContext).
-  const { job: storageJob } = useStorageJob()
+  const { job: storageJob, queue: cloudQueue } = useStorageJob()
   const isComing = (v) => !!v?.exported && (waitingIds.has(v.id) || loadingIds.has(v.id))
   const comingPct = storageJob?.bytesTotal ? Math.min(100, Math.round((storageJob.bytesDone / storageJob.bytesTotal) * 100)) : 0
   const leveler = useAudioLeveler(videoRef, video ? `${video.id}-${isExported ? 'x' : 'ok'}` : null)
@@ -624,6 +625,7 @@ export default function VideoPlayerModal() {
                   <div className="exported-overlay">
                     <div className="exported-overlay-icon">⏳</div>
                     <b>{loadingIds.has(video.id) ? `Téléchargement… ${loadingIds.size > 1 ? `${storageJob?.done ?? 0}/${loadingIds.size} · ` : ''}${comingPct} %` : 'Téléchargement en attente…'}</b>
+                    <span className="dl-time"><DownloadTime ids={[video.id]} job={loadingIds.has(video.id) && loadingIds.size === 1 ? storageJob : null} speed={cloudQueue?.speed.down} /></span>
                     <span>La lecture démarre dès que la vidéo est là. Elle quittera le PC à la fermeture du lecteur.</span>
                   </div>
                 )}
@@ -632,6 +634,7 @@ export default function VideoPlayerModal() {
                     <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📤'}</div>
                     <b>{video.cloud ? 'Vidéo dans le cloud' : 'Vidéo exportée sur un autre disque'}</b>
                     <span>{video.cloud ? 'Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.' : 'Branche le disque d’export ou dépose son fichier dans le dossier de retour, puis réintègre-la.'}</span>
+                    {video.cloud && <span className="dl-time"><DownloadTime ids={[video.id]} job={null} /></span>}
                     {video.cloud && playlistInfo && reintegration !== 'running' && (
                       <button type="button" className="btn" title="Elle quittera le PC quand la playlist sera supprimée" onClick={() => reintegrateNow(true)}>⏳ Télécharger pour cette playlist</button>
                     )}
@@ -728,7 +731,7 @@ export default function VideoPlayerModal() {
                     {showPlaylistPopover && (
                       <AddToPlaylistPopover videoId={video.id} anchorRef={playlistBtnRef} onClose={() => setShowPlaylistPopover(false)} />
                     )}
-                    {!isAway && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Envoyer dans le cloud" onClick={() => setExportOpen(true)}>📤</button>}
+                    {(!isAway || video.cloud) && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title={!video.cloud ? 'Envoyer dans le cloud' : video.streamable ? 'Changer de place : Drive, S3, PC' : 'Passer en streaming (S3), avec ou sans copie sur le PC'} onClick={() => setExportOpen(true)}>📤</button>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Montage : couper, assembler avec d'autres vidéos, fondus, remplacer le fichier" onClick={openEditor}>🎬</button>
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Supprimer" onClick={() => { setDeleteError(''); setConfirmDeleteOpen(true) }}>🗑️</button>
                     {isFullscreenActive && (

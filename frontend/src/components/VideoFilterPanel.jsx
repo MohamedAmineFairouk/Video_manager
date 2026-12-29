@@ -22,10 +22,11 @@ const ARCHIVED_TITLES = {
 }
 
 const LOCATIONS = [
-  { id: 'cloud', icon: '☁️', label: 'Dans le cloud', title: 'vidéos qui ont une copie dans le cloud, qu’elles soient aussi sur le PC ou non' },
-  { id: 'pc', icon: '💻', label: 'Sur le PC', title: 'vidéos présentes sur le PC, copiées dans le cloud ou non' },
-  { id: 'pc-only', icon: '🔒', label: 'PC seulement', title: 'vidéos sur le PC sans copie dans le cloud' },
-  { id: 'cloud-only', icon: '📥', label: 'Cloud seulement', title: 'vidéos à récupérer du cloud pour les lire : elles ne sont plus sur le PC' },
+  { group: 'cloud', id: 'drive', icon: '☁️', label: 'Google Drive', title: 'vidéos dans un Google Drive' },
+  { group: 'cloud', id: 's3', icon: '📡', label: 'S3', title: 'vidéos dans le S3, lues en streaming' },
+  { group: 'cloud', id: 'none', icon: '🔒', label: 'Dans aucun cloud', title: 'vidéos sans copie dans un cloud' },
+  { group: 'pc', id: 'yes', icon: '💻', label: 'Sur le PC', title: 'à combiner avec Drive ou S3 pour voir celles qui sont aux deux endroits' },
+  { group: 'pc', id: 'no', icon: '📤', label: 'Pas sur le PC', title: 'à combiner avec Drive ou S3 pour voir celles qui ne sont que là' },
 ]
 
 function countByStars(videos) {
@@ -159,19 +160,20 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
         <span className="fp-section-title">Emplacement</span>
         <div className="fp-places">
           {LOCATIONS.map((l) => {
-            const active = locationFilter === l.id
+            const active = locationFilter[l.group] === l.id
+            const count = locationCounts[l.group][l.id]
             return (
               <button
                 key={l.id}
                 type="button"
-                className={`fp-place ${active ? 'active' : ''}`}
+                className={`fp-place ${l.group} ${active ? 'active' : ''}`}
                 aria-pressed={active}
-                aria-label={`${l.label} : ${locationCounts[l.id]}`}
+                aria-label={`${l.label} : ${count}`}
                 title={active ? `${l.label} (cliquer pour retirer ce filtre)` : `${l.label} : ${l.title}`}
-                onClick={() => setLocationFilter(active ? null : l.id)}
+                onClick={() => setLocationFilter({ ...locationFilter, [l.group]: active ? null : l.id })}
               >
                 <span aria-hidden="true">{l.icon}</span>
-                <b>{locationCounts[l.id]}</b>
+                <b>{count}</b>
               </button>
             )
           })}

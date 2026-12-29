@@ -18,7 +18,9 @@ public class CloudQueueItem {
 
     private boolean keepLocal; // false : « expédier », le fichier local est supprimé après vérification
 
-    private Integer account; // compte cloud choisi ; null : le moins chargé
+    private Integer account; // compte cloud choisi ; null : le Google Drive le moins chargé
+
+    private Boolean move; // déjà dans l'autre sorte de cloud (Drive ou S3) : elle en est retirée une fois arrivée
 
     @Column(length = 1000)
     private String error; // null : en attente ; sinon mise de côté jusqu'à ce qu'on la relance

@@ -130,7 +130,8 @@ async function changeQueue(path, body) {
 }
 
 /** Ajoute des vidéos à la file d'envoi. keepLocal = false : supprimées du PC une fois envoyées. */
-// account : numéro du compte, 0 pour le moins chargé ; sans lui, celui des réglages.
+// account : numéro du compte (celui d'un S3 ou d'un Drive), 0 pour le Drive le moins chargé. Une vidéo déjà dans l'autre
+// sorte de cloud y est déplacée. Sans account : celui des réglages, et rien ne change de cloud.
 export const sendToCloudQueue = (ids, keepLocal, account = null) => changeQueue('/cloud/upload', { ids, keepLocal, account })
 /** Reprend la file et relance les vidéos en échec (toutes si ids est vide). */
 export const retryCloudQueue = (ids) => changeQueue('/cloud/queue/retry', { ids })
@@ -158,6 +159,10 @@ export async function startStorageJob(path, body) {
   watchStorageJob()
 }
 
+/** « Drive » ou « S3 » : une vidéo n'est que dans un cloud, et seul un S3 se lit directement. */
+export const cloudName = (v) => (v.streamable ? 'S3' : 'Drive')
+export const cloudIcon = (v) => (v.streamable ? '📡' : '☁')
+
 /** Le fichier n'est plus sur ce PC mais une copie est dans le cloud. */
 export const isOnlyInCloud = (v) => !!v.exported && !!v.cloud
 
@@ -180,7 +185,19 @@ export async function downloadForPlayer(player, ids) {
   version += 1
   publish()
   watchStorageJob()
-  toast.info('Vidéo en téléchargement', { icon: '⏳', detail: 'Retirée du PC à la fermeture du lecteur' })
+  // Demandé maintenant : une fois la vidéo arrivée, il n'y a plus rien à estimer.
+  const time = await downloadTime(ids).catch(() => null)
+  toast.info('Vidéo en téléchargement', { icon: '⏳', detail: `${time?.seconds ? `Prête dans ${durationText(time.seconds)}. ` : ''}Retirée du PC à la fermeture du lecteur` })
+}
+
+/** { bytes, seconds } pour amener ces vidéos sur le PC ; seconds = 0 si la vitesse n'est pas encore connue. */
+export const downloadTime = (ids) => api.get(`/cloud/download-time?ids=${ids.join()}`)
+
+/** « environ 40 s », « environ 3 min », « environ 1 h 20 ». */
+export function durationText(seconds) {
+  if (seconds < 55) return `environ ${Math.max(5, Math.ceil(seconds / 5) * 5)} s`
+  const min = Math.max(1, Math.round(seconds / 60))
+  return min < 60 ? `environ ${min} min` : `environ ${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`
 }
 
 /** Des vidéos téléchargées pour une playlist restent finalement sur le PC. */

@@ -2,14 +2,21 @@ import { useMemo, useState } from 'react'
 
 export const UNKNOWN_CREATOR = '__unknown__'
 
-// Où se trouve la vidéo. exported = plus sur ce PC ; cloud = copie à jour dans le cloud.
-// Une vidéo présente aux deux endroits compte donc dans « cloud » et dans « pc ».
+// Où se trouve la vidéo : deux questions qui se combinent. Dans quel cloud (un seul au plus : Drive, S3 ou aucun),
+// et son fichier est-il sur ce PC. exported = plus sur ce PC ; streamable = son cloud est un S3.
 const LOCATIONS = {
-  cloud: (v) => !!v.cloud,
-  pc: (v) => !v.exported,
-  'pc-only': (v) => !v.exported && !v.cloud,
-  'cloud-only': (v) => !!v.exported && !!v.cloud,
+  cloud: {
+    drive: (v) => !!v.cloud && !v.streamable,
+    s3: (v) => !!v.cloud && !!v.streamable,
+    none: (v) => !v.cloud,
+  },
+  pc: {
+    yes: (v) => !v.exported,
+    no: (v) => !!v.exported,
+  },
 }
+const ANYWHERE = { cloud: null, pc: null }
+const isAt = (v, where) => Object.entries(where).every(([group, key]) => !key || LOCATIONS[group][key](v))
 
 // Filtres partagés (bibliothèque, playlists) : tri, créateurs, tags, étoiles, favoris,
 // archivées et recherche texte. `onFilterChange` est appelé à chaque changement de filtre
@@ -25,7 +32,7 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
   // 'hide' = masque les archivées, 'show' = affiche toutes (archivées incluses),
   // 'only' = n'affiche que les archivées. Le bouton 📦 fait défiler ces 3 états au clic.
   const [archivedFilter, setArchivedFilter] = useState(defaultArchived)
-  const [locationFilter, setLocationFilter] = useState(null) // clé de LOCATIONS, null = partout
+  const [locationFilter, setLocationFilter] = useState(ANYWHERE) // un choix par groupe de LOCATIONS, null = peu importe
   const [search, setSearch] = useState('')
 
   const changed = (setter) => (value) => { setter(value); onFilterChange?.() }
@@ -105,26 +112,28 @@ export default function useVideoFilters(videos, { defaultSort = 'level-desc', de
   }, [videos, creatorFilter, creatorMatch, tagFilter, levelFilter, favoriteOnly, archivedFilter, search, sort])
 
   const locationCounts = useMemo(
-    () => Object.fromEntries(Object.entries(LOCATIONS).map(([key, test]) => [key, beforeLocation.filter(test).length])),
-    [beforeLocation]
+    () => Object.fromEntries(Object.entries(LOCATIONS).map(([group, choices]) => [group, Object.fromEntries(
+      Object.keys(choices).map((key) => [key, beforeLocation.filter((v) => isAt(v, { ...locationFilter, [group]: key })).length])
+    )])),
+    [beforeLocation, locationFilter]
   )
   const filtered = useMemo(
-    () => (locationFilter ? beforeLocation.filter(LOCATIONS[locationFilter]) : beforeLocation),
+    () => beforeLocation.filter((v) => isAt(v, locationFilter)),
     [beforeLocation, locationFilter]
   )
 
   // Vrai quand la liste affichée est exactement la liste d'origine (aucun filtre, tri d'origine).
   const isUnfiltered = sort === 'none' && creatorFilter.length === 0 && tagFilter.length === 0
-    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && !locationFilter && !search.trim()
+    && !levelFilter && !favoriteOnly && archivedFilter === 'show' && !locationFilter.cloud && !locationFilter.pc && !search.trim()
 
   // Nombre de filtres actifs (hors tri et recherche) et présence d'un réglage à réinitialiser.
   const activeCount = (creatorFilter.length > 0) + (tagFilter.length > 0) + !!levelFilter + favoriteOnly
-    + (archivedFilter !== defaultArchived) + !!locationFilter
+    + (archivedFilter !== defaultArchived) + !!locationFilter.cloud + !!locationFilter.pc
   const canReset = activeCount > 0 || sort !== defaultSort
 
   const resetFilters = () => {
     setCreatorFilter([]); setCreatorMatch('any'); setTagFilter([]); setLevelFilter(null); setFavoriteOnly(false)
-    setArchivedFilter(defaultArchived); setLocationFilter(null); setSort(defaultSort); onFilterChange?.()
+    setArchivedFilter(defaultArchived); setLocationFilter(ANYWHERE); setSort(defaultSort); onFilterChange?.()
   }
 
   const toggleTagFilter = (tag) => {

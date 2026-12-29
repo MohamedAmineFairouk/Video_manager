@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, thumbnailUrl } from '../api/client'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
-import { queueDelayText, sendToCloudQueue, startStorageJob, useStorageJob } from '../storageJob'
+import { cloudIcon, queueDelayText, sendToCloudQueue, startStorageJob, useStorageJob } from '../storageJob'
 import { requestClipNotificationPermission } from './ClipJobsTray'
 import CloudCard from './CloudCard'
 import CloudQueue from './CloudQueue'
 import CloudSchedule from './CloudSchedule'
-import CloudTarget from './CloudTarget'
+import CloudTarget, { useTarget } from './CloudTarget'
 import { CountUp, Ring } from './Dash'
 import ExportedVideos from './ExportedVideos'
+import FreeTier, { go } from './FreeTier'
+import { ExportSelectionDialog } from './ExportDialog'
+import Placement from './Placement'
 
 export function formatBytes(bytes) {
   const b = Number(bytes) || 0
@@ -101,6 +104,34 @@ export function DiskGauge({ title, icon, disk, segments, note }) {
   )
 }
 
+/** Un compte cloud : sa jauge, ou seulement ce qui est utilisé et son coût s'il n'a pas de limite. */
+export function CloudGauge({ account: a, title, note }) {
+  const icon = a.kind === 's3' ? '📡' : '☁'
+  if (a.limit > 0) {
+    return (
+      <DiskGauge
+        title={title} icon={icon} note={<><FreeTier account={a} />{note}</>}
+        disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
+        segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
+      />
+    )
+  }
+  return (
+    <div className="st-disk">
+      <div className="st-disk-head">
+        <span className="st-disk-icon">{icon}</span>
+        <div>
+          <b>{title}</b>
+          <span className="st-muted">{a.label} · sans limite</span>
+        </div>
+        <span className="st-disk-free"><b><CountUp value={a.used} format={(n) => (n < 1e9 ? formatBytes(n) : go(n))} /></b> utilisés</span>
+      </div>
+      <FreeTier account={a} />
+      {note}
+    </div>
+  )
+}
+
 // Nombre libre, à côté des choix tout prêts. Vide pendant la saisie : l'ancienne valeur reste appliquée.
 function NumberChip({ value, custom, suffix, max, onChange }) {
   const [draft, setDraft] = useState(null)
@@ -123,36 +154,6 @@ function NumberChip({ value, custom, suffix, max, onChange }) {
 
 const JOB_TITLES = {
   'cloud-remove': '🗑 Suppression du cloud',
-}
-
-// Où sont les vidéos : PC seulement, PC + cloud, cloud seulement.
-function Placement({ overview }) {
-  const parts = [
-    { key: 'local', icon: '🖥', label: 'Sur le PC seulement', ...overview.localOnly },
-    { key: 'both', icon: '🖥☁', label: 'PC + cloud', ...overview.both },
-    { key: 'cloud', icon: '☁', label: 'Cloud seulement', ...overview.cloudOnly },
-  ]
-  const total = parts.reduce((a, p) => a + p.bytes, 0)
-  return (
-    <div className="st-card">
-      <div className="st-card-title">📍 Où sont mes vidéos</div>
-      <div className="st-bar">
-        {parts.map((p) => <span key={p.key} className={`st-bar-seg pl-${p.key}`} style={{ width: `${total ? (p.bytes / total) * 100 : 0}%` }} title={`${p.label} : ${formatBytes(p.bytes)}`} />)}
-      </div>
-      <div className="pl-parts">
-        {parts.map((p) => (
-          <div key={p.key} className={`pl-part pl-${p.key}`}>
-            <span>{p.icon} {p.label}</span>
-            <b><CountUp value={p.bytes} format={formatBytes} /></b>
-            <small>{p.count} vidéo{p.count > 1 ? 's' : ''}</small>
-          </div>
-        ))}
-      </div>
-      <p className="st-muted" style={{ margin: '10px 0 0' }}>
-        Total sur le PC : <b>{formatBytes(overview.localOnly.bytes + overview.both.bytes)}</b> · total dans le cloud : <b>{formatBytes(overview.both.bytes + overview.cloudOnly.bytes)}</b>
-      </p>
-    </div>
-  )
 }
 
 export function JobBanner({ job }) {
@@ -185,7 +186,9 @@ export default function StorageSection() {
   const { job, finishedCount, queue, sentCount } = useStorageJob()
   const [cloud, setCloud] = useState(null)
   const [cloudVideos, setCloudVideos] = useState([])
-  const [account, setAccount] = useState(null) // compte choisi pour la sélection, voir CloudTarget
+  const [account, setAccount] = useState(null) // destination choisie pour la sélection, voir CloudTarget
+  const target = useTarget(cloud?.accounts, account)
+  const [changing, setChanging] = useState(null) // vidéos du cloud dont on choisit une autre place
   const [error, setError] = useState('')
   const [limit, setLimit] = useState(40)
 
@@ -263,18 +266,19 @@ export default function StorageSection() {
     }
   }
 
-  const sendToCloud = async (ids, keepLocal) => {
+  const sendToCloud = async (ids, keepLocal, slot) => {
     try {
       requestClipNotificationPermission()
-      await sendToCloudQueue(ids, keepLocal, account)
+      await sendToCloudQueue(ids, keepLocal, slot)
       setSelected((s) => new Set([...s].filter((id) => !ids.includes(id))))
       toast.info(`${ids.length} vidéo${ids.length > 1 ? 's ajoutées' : ' ajoutée'} à la file d’envoi`, { icon: keepLocal ? '☁️' : '🚀', detail: queueDelayText() })
     } catch (e) {
       toast.error(e.message || 'Envoi impossible')
     }
   }
-  const copyToCloud = () => sendToCloud([...selected], true)
-  const shipToCloud = (ids) => sendToCloud(ids, false)
+  const copyToCloud = () => sendToCloud([...selected], true, target.slot)
+  const shipToCloud = () => sendToCloud([...selected], false, target.slot)
+  const leavePc = (ids) => sendToCloud(ids, false) // déjà dans un cloud, où elle reste
   const removeFromCloud = (ids) => startJob('/cloud/remove', { ids })
   const reintegrate = (ids) => startJob('/storage/reintegrate', { ids })
 
@@ -285,8 +289,10 @@ export default function StorageSection() {
   const maxCreator = Math.max(1, ...overview.topCreators.map((c) => c.bytes))
   const busy = !!job
   const cloudReady = !!cloud?.connected && cloud.keySaved && !cloud.keyMissing && !cloud.error
-  const cloudFree = cloudReady && cloud.limit > 0 ? cloud.limit - cloud.used - (queue?.pendingBytes || 0) : null // file d'attente comprise
-  const inCloud = new Set((videos || []).filter((v) => v.cloud).map((v) => v.id))
+  // Place dans la destination choisie, une fois partie la file qui y va.
+  const pending = (queue?.items || []).filter((v) => v.status !== 'error' && (v.to === 's3') === target.s3).reduce((a, v) => a + v.size, 0)
+  const cloudFree = cloudReady && target.accounts.every((a) => a.limit > 0) ? target.accounts.reduce((a, c) => a + c.limit - c.used, 0) - pending : null
+  const inCloud = new Set((videos || []).filter((v) => v.cloud && !!v.streamable === target.s3).map((v) => v.id))
   const toUpload = [...selected].filter((id) => !inCloud.has(id)).reduce((a, id) => a + (sizes[id] || 0), 0)
   const cloudFull = cloudFree != null && toUpload > cloudFree
 
@@ -308,14 +314,12 @@ export default function StorageSection() {
           ]}
           note={selectedBytes > 0 && vd?.total ? <p className="st-gain">Après expédition de la sélection : <b>{formatBytes(vd.free + selectedBytes)}</b> libres (+{formatBytes(selectedBytes)})</p> : null}
         />
-        {cloudReady && cloud.accounts.filter((a) => a.limit > 0).map((a, i) => (
-          <DiskGauge
+        {cloudReady && cloud.accounts.filter((a) => a.connected && !a.error).map((a) => (
+          <CloudGauge
             key={a.slot}
+            account={a}
             title={a.kind === 's3' ? 'S3' : 'Google Drive'}
-            icon="☁"
-            disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
-            segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
-            note={i === 0 && toUpload > 0 ? <p className={`st-gain ${cloudFull ? 'danger' : ''}`}>{cloudFull ? `⚠ Pas assez de place pour la sélection (${formatBytes(toUpload)})` : `La sélection prendra ${formatBytes(toUpload)} dans le cloud`}</p> : null}
+            note={a.slot === target.accounts[0]?.slot && toUpload > 0 ? <p className={`st-gain ${cloudFull ? 'danger' : ''}`}>{cloudFull ? `⚠ Pas assez de place pour la sélection (${formatBytes(toUpload)})` : `La sélection prendra ${formatBytes(toUpload)} dans ${target.s3 ? 'le S3' : 'les Drive'}`}</p> : null}
           />
         ))}
       </div>
@@ -331,7 +335,7 @@ export default function StorageSection() {
         {overview.missing.count > 0 && <div className="st-tile warn"><span>⚠</span><b>{overview.missing.count}</b><small>vidéos sans fichier</small></div>}
       </div>
 
-      <Placement overview={overview} />
+      <Placement places={overview.places} />
 
       {/* ---------- Répartition ---------- */}
       <div className="st-split">
@@ -369,10 +373,10 @@ export default function StorageSection() {
       {/* ---------- Candidates à l'export ---------- */}
       <div className="st-card">
         <div className="st-card-title">
-          💤 Peu regardées · à copier ou expédier
+          💤 Peu regardées · à envoyer
           <span className="st-count">{candidates.length} vidéos · {formatBytes(candidatesBytes)}</span>
         </div>
-        <p className="st-muted" style={{ margin: '0 0 10px' }}>Les vidéos que tu gardes mais regardes peu et qui sont mal notées. <b>Copier</b> les garde sur le PC et dans le cloud ; <b>Expédier</b> les envoie dans le cloud puis les supprime du PC. Leur fiche reste toujours dans l’application.</p>
+        <p className="st-muted" style={{ margin: '0 0 10px' }}>Les vidéos que tu gardes mais regardes peu et qui sont mal notées. Choisis Drive ou S3, puis si elles restent aussi sur le PC. Leur fiche reste toujours dans l’application.</p>
 
         <div className="st-criteria">
           <div>
@@ -425,7 +429,7 @@ export default function StorageSection() {
                       <span>👁 {v.viewCount ?? 0}</span>
                       <span>{lastSeenLabel(v.lastWatchedAt)}</span>
                       {v.archived && <span>📦 archivée</span>}
-                      {v.cloud && <span title="Déjà copiée : l’expédier la supprime seulement du PC">☁ déjà dans le cloud</span>}
+                      {v.cloud && <span title="Une vidéo n’est que dans un cloud : choisir l’autre la déplace">{cloudIcon(v)} déjà dans {v.streamable ? 'le S3' : 'un Drive'}</span>}
                       {v.creators?.length > 0 && <span className="st-ellipsis">{v.creators.join(', ')}</span>}
                     </span>
                   </span>
@@ -438,7 +442,7 @@ export default function StorageSection() {
           </>
         )}
 
-        {cloudReady && selected.size > 0 && <CloudTarget accounts={cloud.accounts} value={account} onChange={setAccount} />}
+        {cloudReady && selected.size > 0 && <CloudTarget accounts={cloud.accounts} target={target} onChange={setAccount} />}
         <div className={`st-footer ${selected.size ? 'show' : ''}`}>
           <span><b>{selected.size}</b> sélectionnée{selected.size > 1 ? 's' : ''} · <b>{formatBytes(selectedBytes)}</b></span>
           <button type="button" className="btn-secondary st-btn" onClick={() => setSelected(new Set())}>Désélectionner</button>
@@ -446,16 +450,16 @@ export default function StorageSection() {
             type="button"
             className="btn st-btn"
             disabled={!selected.size || !cloudReady || cloudFull}
-            title={!cloudReady ? 'Termine d’abord la mise en place du cloud, au-dessus' : cloudFull ? 'Pas assez de place dans le cloud (file d’attente comprise)' : 'Copier dans le cloud et garder sur le PC'}
+            title={!cloudReady ? 'Termine d’abord la mise en place du cloud, au-dessus' : cloudFull ? 'Pas assez de place dans le cloud (file d’attente comprise)' : 'Envoyer et garder aussi sur le PC'}
             onClick={copyToCloud}
-          >☁ Copier</button>
+          >💻 {target.name} + PC</button>
           <button
             type="button"
             className="btn st-btn"
             disabled={!selected.size || !cloudReady || cloudFull}
-            title={!cloudReady ? 'Termine d’abord la mise en place du cloud, au-dessus' : cloudFull ? 'Pas assez de place dans le cloud (file d’attente comprise)' : 'Envoyer dans le cloud, vérifier, puis supprimer du PC'}
-            onClick={() => shipToCloud([...selected])}
-          >🚀 Expédier</button>
+            title={!cloudReady ? 'Termine d’abord la mise en place du cloud, au-dessus' : cloudFull ? 'Pas assez de place dans le cloud (file d’attente comprise)' : 'Envoyer, vérifier, puis retirer du PC'}
+            onClick={shipToCloud}
+          >🚀 {target.name} seulement</button>
         </div>
       </div>
 
@@ -465,9 +469,11 @@ export default function StorageSection() {
         cloudReady={cloudReady}
         accounts={cloud?.accounts || []}
         onRecover={reintegrate}
-        onShip={shipToCloud}
+        onShip={leavePc}
+        onChange={(ids) => setChanging(videos.filter((v) => ids.includes(v.id)))}
         onRemove={removeFromCloud}
       />
+      {changing && <ExportSelectionDialog videos={changing} onClose={() => setChanging(null)} onDone={() => setChanging(null)} />}
     </div>
   )
 }

@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 
-const FIELDS = { name: '', endpoint: '', region: '', bucket: '', limitGb: 10 }
+const FIELDS = { name: '', endpoint: '', region: '', bucket: '', limitGb: '' }
 
 /** Ajouter un compte S3, ou modifier / reconnecter `account`. Le serveur essaie l'accès avant de l'enregistrer. */
 export default function S3Form({ account, onSaved, onClose }) {
-  const [form, setForm] = useState({ ...FIELDS, ...account?.s3, accessKey: '', secretKey: '' })
+  const [form, setForm] = useState({ ...FIELDS, ...account?.s3, limitGb: account?.s3?.limitGb || '', accessKey: '', secretKey: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const keepKeys = !!account?.connected
@@ -29,7 +29,7 @@ export default function S3Form({ account, onSaved, onClose }) {
       <label>Bucket{field('bucket', { required: true, placeholder: 'mes-videos' })}<small>Crée-le avant chez ton fournisseur, en privé</small></label>
       <label>Clé d’accès{field('accessKey', { required: !keepKeys, placeholder: keepKeys ? 'inchangée' : '' })}</label>
       <label>Clé secrète{field('secretKey', { type: 'password', autoComplete: 'new-password', required: !keepKeys || !!form.accessKey, placeholder: keepKeys ? 'inchangée' : '' })}</label>
-      <label>Place maximum (Go){field('limitGb', { type: 'number', min: 1, step: 'any', required: true })}<small>S3 est facturé selon la place : l’application n’enverra jamais plus</small></label>
+      <label>Place maximum (Go){field('limitGb', { type: 'number', min: 1, step: 'any', placeholder: 'illimitée' })}<small>Facultative : vide, tu paies seulement la place utilisée. Un nombre bloque les envois au-delà</small></label>
       <label>Nom{field('name', { maxLength: 60, placeholder: 'S3 · mes-videos' })}<small>Facultatif</small></label>
       <label>Région{field('region', { placeholder: 'trouvée avec l’adresse' })}<small>Facultative ; à remplir si la connexion est refusée</small></label>
       <div className="st-settings-actions">

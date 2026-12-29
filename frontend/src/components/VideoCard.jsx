@@ -1,3 +1,4 @@
+import { cloudIcon, cloudName } from '../storageJob'
 import { forwardRef, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { formatDuration, levelToFilledStars, STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../utils'
@@ -44,8 +45,8 @@ function ArchivedBadge({ archived }) {
 
 function ExportedBadge({ exported, cloud, temporary, streamable }) {
   if (temporary && !exported) return <span className="exported-badge" title="Téléchargée pour une playlist ou une lecture : elle quittera le PC quand la playlist sera supprimée ou le lecteur fermé">⏳ Temporaire</span>
-  if (!exported) return cloud ? <span className="exported-badge" title="Sur ce PC, avec une copie dans le cloud">☁ + PC</span> : null
-  if (cloud) return <span className="exported-badge" title={streamable ? 'Dans le cloud : ouvre-la, elle est lue directement' : 'Dans le cloud : ouvre-la, elle est téléchargée le temps de la regarder'}>☁ Cloud</span>
+  if (!exported) return cloud ? <span className="exported-badge" title={`Sur ce PC, avec une copie dans ${streamable ? 'le S3' : 'un Google Drive'}`}>{cloudIcon({ streamable })} {cloudName({ streamable })} + PC</span> : null
+  if (cloud) return <span className="exported-badge" title={streamable ? 'Dans le S3 : ouvre-la, elle est lue directement' : 'Dans un Google Drive : ouvre-la, elle est téléchargée le temps de la regarder'}>{cloudIcon({ streamable })} {cloudName({ streamable })}</span>
   return <span className="exported-badge" title="Fichier exporté sur un autre disque : réintègre-le depuis la page Stockage">📤 Exportée</span>
 }
 

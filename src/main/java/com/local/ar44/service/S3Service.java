@@ -31,7 +31,7 @@ import java.util.regex.Pattern;
  * (Signature Version 4), sans la bibliothèque d'Amazon.
  *
  * Dossier « cloud » : s3_compte_N.json, l'adresse et les clés ; la clé secrète en est retirée à la déconnexion.
- * S3 n'a pas de taille maximum et facture ce qu'on y met : la limite est celle choisie par l'utilisateur, et la
+ * S3 n'a pas de taille maximum et facture ce qu'on y met : la limite est celle choisie par l'utilisateur (0 : aucune), et la
  * place prise est calculée d'après les vidéos de l'application.
  */
 public class S3Service extends CloudAccount {

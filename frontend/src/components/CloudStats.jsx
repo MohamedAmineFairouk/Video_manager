@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
 import { useStorageJob, watchStorageJob } from '../storageJob'
+import { formatDollars, monthlyCost } from '../cloudCost'
 import { ChartCard } from './BarChart'
 import { leastLoaded } from './CloudTarget'
 import { CountUp, Ring, Section, StatTile } from './Dash'
+import FreeTier from './FreeTier'
 import { formatSpeed } from './CloudQueue'
+import Placement from './Placement'
 import { formatBytes } from './StorageSection'
 
 const UP = 'rgb(var(--c-a))'
@@ -31,6 +34,7 @@ export default function CloudStats() {
   const { queue, finishedCount, sentCount } = useStorageJob()
   const [stats, setStats] = useState(null)
   const [accounts, setAccounts] = useState([])
+  const [places, setPlaces] = useState(null)
   const active = !!queue && (queue.speed.up > 0 || queue.speed.down > 0)
 
   useEffect(() => { watchStorageJob() }, [])
@@ -41,6 +45,7 @@ export default function CloudStats() {
     const id = setInterval(load, 10000)
     return () => clearInterval(id)
   }, [active, finishedCount, sentCount])
+  useEffect(() => { api.get('/storage/overview').then((o) => setPlaces(o.places)).catch(() => {}) }, [finishedCount, sentCount])
   useEffect(() => { api.get('/cloud/status').then((s) => setAccounts(s.accounts || [])).catch(() => {}) }, [finishedCount, sentCount])
 
   if (!stats || (!accounts.length && !stats.up.bytes && !stats.down.bytes)) return null
@@ -54,9 +59,11 @@ export default function CloudStats() {
 
   const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`
   const usable = accounts.filter((a) => a.connected && !a.error)
-  const lightest = usable.length > 1 ? leastLoaded(accounts) : null
+  const lightest = usable.filter((a) => a.kind !== 's3').length > 1 ? leastLoaded(accounts) : null
 
   return (
+    <>
+    {places && <Placement places={places} />}
     <Section icon="☁️" title="Flux avec le cloud" note={failures ? `⚠ ${plural(failures, 'échec')}` : null}>
       <div className={`stats-chart-card flow ${active ? 'live' : ''}`}>
         <div className="flow-end"><span aria-hidden="true">🖥</span><b>Ce PC</b></div>
@@ -81,16 +88,21 @@ export default function CloudStats() {
       {accounts.length > 0 && (
         <div className="dash-accounts">
           {accounts.map((a) => {
+            const cost = monthlyCost(a, flow[a.slot]?.monthDown)
             const pct = a.limit > 0 ? (a.used / a.limit) * 100 : null
             return (
               <div key={a.slot} className={`stats-chart-card dash-account ${a.error || !a.connected ? 'off' : ''}`}>
-                {pct != null ? <Ring pct={pct} level={pct > 90 ? 'danger' : pct > 75 ? 'warn' : ''} size={84} /> : <span className="dash-hero-icon" aria-hidden="true">☁</span>}
+                {pct != null ? <Ring pct={pct} level={pct > 90 ? 'danger' : pct > 75 ? 'warn' : ''} size={84} /> : <span className="dash-hero-icon" aria-hidden="true">{a.kind === 's3' ? '📡' : '☁'}</span>}
                 <div>
                   <b className="st-ellipsis" title={a.label}>{a.label}</b>
+                  {a.kind === 's3' && <span className="st-loc cloud cl-lightest">📡 S3 · streaming</span>}
                   {a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}
                   {a.limit > 0 && <small>{formatBytes(a.used)} utilisés sur {formatBytes(a.limit)}</small>}
                   <small>{plural(a.videos, 'vidéo')} · {formatBytes(a.bytes)}</small>
                   <small>↑ {formatBytes(flow[a.slot]?.up.bytes)} · ↓ {formatBytes(flow[a.slot]?.down.bytes)}</small>
+                  {a.kind === 's3' && <small title="Ce que B2 compte comme téléchargement : lectures et récupérations">Lu ce mois-ci : {formatBytes(flow[a.slot]?.monthDown)}{cost && ` · gratuit jusqu’à ${formatBytes(cost.freeReading)}`}</small>}
+                  <FreeTier account={a} />
+                  {cost && <small title="Estimation au prix public de B2, hors taxes. La facture de Backblaze fait foi.">Coût estimé : <b>{formatDollars(cost.storage + cost.reading)}</b> par mois</small>}
                   {(a.error || !a.connected) && <small className="cl-error">{a.error || 'Déconnecté'}</small>}
                 </div>
               </div>
@@ -99,5 +111,6 @@ export default function CloudStats() {
         </div>
       )}
     </Section>
+    </>
   )
 }

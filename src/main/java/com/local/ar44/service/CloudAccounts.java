@@ -60,6 +60,9 @@ public class CloudAccounts {
 
     public List<CloudAccount> connected() { return all().filter(CloudAccount::isConnected).toList(); }
 
+    /** Ceux où l'application range d'elle-même ; un S3 ne reçoit que ce que l'utilisateur y envoie. */
+    public List<CloudAccount> connectedDrives() { return connected().stream().filter(a -> !isS3(a.slot())).toList(); }
+
     public boolean isConnected() { return all().anyMatch(CloudAccount::isConnected); }
 
     public Path dir() { return google.get(0).dir; }
@@ -156,8 +159,8 @@ public class CloudAccounts {
         if (host.startsWith(bucket + ".")) throw new IllegalArgumentException("Enlève le nom du bucket du début de l'adresse S3.");
         String region = clean(f.region()).isEmpty() ? regionOf(host) : clean(f.region());
         if (!region.matches("[A-Za-z0-9-]+")) throw new IllegalArgumentException("Région invalide.");
-        if (f.limitGb() == null || !(f.limitGb() >= 1 && f.limitGb() <= 1_000_000)) throw new IllegalArgumentException("Indique la place maximum, d'au moins 1 Go.");
-        long limit = (long) (f.limitGb() * 1024 * 1024 * 1024);
+        if (f.limitGb() != null && !(f.limitGb() >= 1 && f.limitGb() <= 1_000_000)) throw new IllegalArgumentException("La place maximum doit être d'au moins 1 Go, ou vide.");
+        long limit = f.limitGb() == null ? 0 : (long) (f.limitGb() * 1024 * 1024 * 1024); // 0 : aucune
         String name = clean(f.name()).isEmpty() ? "S3 · " + bucket : clean(f.name());
         if (name.length() > 60) throw new IllegalArgumentException("Nom trop long.");
 

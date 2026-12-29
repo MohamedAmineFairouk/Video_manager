@@ -5,6 +5,7 @@ import { toast } from '../toast'
 import ConfirmModal from './ConfirmModal'
 import { leastLoaded } from './CloudTarget'
 import { Ring } from './Dash'
+import FreeTier from './FreeTier'
 import PinInput from './PinInput'
 import S3Form from './S3Form'
 import { formatBytes } from './StorageSection'
@@ -119,7 +120,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
   if (!status) return null
   const { hasClient, connected, keySaved, keyMissing, accounts } = status
   const ready = connected && keySaved && !keyMissing
-  const lightest = accounts.filter((a) => a.connected && !a.error).length > 1 ? leastLoaded(accounts) : null
+  const lightest = accounts.filter((a) => a.kind !== 's3' && a.connected && !a.error).length > 1 ? leastLoaded(accounts) : null
 
   return (
     <div className="st-card">
@@ -139,13 +140,15 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
         <div className="cl-accounts">
           {accounts.map((a) => (
             <div key={a.slot} className={`cl-account ${a.error || !a.connected ? 'off' : ''}`}>
-              {a.limit > 0 ? <Ring pct={(a.used / a.limit) * 100} level={a.used / a.limit > 0.9 ? 'danger' : a.used / a.limit > 0.75 ? 'warn' : ''} size={54} /> : <span className="dash-tile-icon" aria-hidden="true">☁</span>}
+              {a.limit > 0 ? <Ring pct={(a.used / a.limit) * 100} level={a.used / a.limit > 0.9 ? 'danger' : a.used / a.limit > 0.75 ? 'warn' : ''} size={54} /> : <span className="dash-tile-icon" aria-hidden="true">{a.kind === 's3' ? '📡' : '☁'}</span>}
               <div>
-                <b className="st-ellipsis">{a.label}{a.kind === 's3' && <span className="st-loc cloud cl-lightest">S3</span>}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
+                <b className="st-ellipsis">{a.label}{a.kind === 's3' && <span className="st-loc cloud cl-lightest">📡 S3 · streaming</span>}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
                 <small className="st-muted">
                   {a.videos} vidéo{a.videos > 1 ? 's' : ''} · {formatBytes(a.bytes)}
                   {a.limit > 0 && ` · ${formatBytes(Math.max(0, a.limit - a.used))} libres sur ${formatBytes(a.limit)}`}
+                  {a.kind === 's3' && !(a.limit > 0) && ' · sans limite'}
                 </small>
+                <FreeTier account={a} />
                 {(a.error || !a.connected) && <small className="cl-error">{a.error || 'Déconnecté : reconnecte-le pour récupérer ses vidéos'}</small>}
               </div>
               {(a.error || !a.connected) && <button type="button" className="btn st-btn" onClick={() => reconnect(a)}>Reconnecter</button>}
@@ -161,7 +164,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
       {ready ? (
         <>
           <p className="st-muted" style={{ margin: 0 }}>
-            Les vidéos sont chiffrées sur ce PC avant l’envoi. Sélectionne-les ci-dessous puis choisis <b>☁ Copier</b> (gardée aussi sur le PC) ou <b>🚀 Expédier</b> (supprimée du PC).{' '}
+            Les vidéos sont chiffrées sur ce PC avant l’envoi. Chaque vidéo va dans <b>un seul cloud</b>, celui que tu choisis : <b>☁ Drive</b> (à télécharger pour la regarder) ou <b>📡 S3</b> (lue directement). À toi de dire si elle reste aussi sur le PC.{' '}
             <button type="button" className="cl-inline" onClick={() => setShowKey((s) => !s)}>🔑 Sauvegarder la clé à nouveau</button>
           </p>
           {showKey && <KeyBackup onSaved={(s) => { setShowKey(false); onStatus(s) }} />}

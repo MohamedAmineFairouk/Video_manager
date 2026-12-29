@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { saveCloudSettings, useStorageJob } from '../storageJob'
 import { toast } from '../toast'
-import CloudTarget from './CloudTarget'
+import CloudTarget, { useTarget } from './CloudTarget'
 
 const MODES = [
   { value: 'now', icon: '⚡', label: 'Tout de suite', help: 'Les vidéos partent dès que tu les ajoutes.' },
@@ -42,6 +42,8 @@ function DayBar({ from, to }) {
 /** Quand les envois vers le cloud peuvent partir, à quelle vitesse et vers quel compte. */
 export default function CloudSchedule({ accounts }) {
   const { queue } = useStorageJob()
+  const drives = accounts.filter((a) => a.kind !== 's3')
+  const target = useTarget(drives, queue?.settings.target ?? 0)
   if (!queue) return null
   const s = queue.settings
   const save = async (patch) => {
@@ -72,7 +74,7 @@ export default function CloudSchedule({ accounts }) {
         </div>
       )}
       <div className="st-criteria" style={{ marginBottom: 0 }}>
-        <CloudTarget accounts={accounts} value={s.target ?? 0} onChange={(slot) => save({ target: slot || null })} />
+        <CloudTarget accounts={drives} target={target} label="Google Drive habituel" onChange={(slot) => save({ target: slot || null })} />
         <div>
           <span className="st-label">Limite de débit</span>
           <label className={`st-num ${s.limit ? 'active' : ''}`} title="Pour garder de la connexion pour le reste. Vide : pas de limite.">

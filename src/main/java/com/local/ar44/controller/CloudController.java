@@ -169,6 +169,11 @@ public class CloudController {
         return storage.cloudList();
     }
 
+    @GetMapping("/download-time")
+    public Map<String, Long> downloadTime(@RequestParam List<Long> ids) {
+        return storage.downloadTime(ids);
+    }
+
     /** Ajoute à la file d'attente des envois. */
     @PostMapping("/upload")
     public ResponseEntity<?> upload(@RequestBody UploadRequest body) {

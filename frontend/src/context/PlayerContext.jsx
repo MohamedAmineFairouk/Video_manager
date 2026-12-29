@@ -28,13 +28,13 @@ export function PlayerProvider({ children }) {
   const queueRef = useRef(queue)
   queueRef.current = queue
   useEffect(() => {
-    if (!queueRef.current.some((v) => v.exported || v.temporary)) return
+    if (!queueRef.current.some((v) => v.exported || v.cloud)) return
     api.get('/videos').then((all) => {
       const byId = new Map(all.map((v) => [v.id, v]))
       setQueue((prev) => prev.map((v) => {
         const fresh = byId.get(v.id)
-        return fresh && (fresh.exported !== v.exported || fresh.temporary !== v.temporary)
-          ? { ...v, exported: fresh.exported, cloud: fresh.cloud, temporary: fresh.temporary } : v
+        return fresh && (fresh.exported !== v.exported || fresh.temporary !== v.temporary || fresh.streamable !== v.streamable)
+          ? { ...v, exported: fresh.exported, cloud: fresh.cloud, streamable: fresh.streamable, temporary: fresh.temporary } : v
       }))
     }).catch(() => {})
   }, [recoveredTick])

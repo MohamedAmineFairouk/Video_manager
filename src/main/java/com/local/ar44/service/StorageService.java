@@ -171,7 +171,8 @@ public class StorageService {
 
         long libraryBytes = 0, archivedBytes = 0, favoriteBytes = 0, exportedBytes = 0;
         int libraryCount = 0, archivedCount = 0, favoriteCount = 0, exportedCount = 0, missingCount = 0;
-        long[] both = new long[2], cloudOnly = new long[2]; // { octets, nombre }
+        // { octets, nombre } : Drive + PC, Drive seulement, S3 + PC, S3 seulement
+        long[] drivePc = new long[2], drive = new long[2], s3Pc = new long[2], s3 = new long[2];
         Map<String, long[]> byCreator = new HashMap<>();
         List<Map<String, Object>> biggest = new ArrayList<>();
 
@@ -181,8 +182,9 @@ public class StorageService {
             long size = sizeOf(v);
             if (v.isInCloud()) {
                 boolean local = !exported && size >= 0;
-                (local ? both : cloudOnly)[0] += v.getCloudSize();
-                (local ? both : cloudOnly)[1]++;
+                long[] at = CloudAccounts.isS3(v.cloudSlot()) ? (local ? s3Pc : s3) : (local ? drivePc : drive);
+                at[0] += v.getCloudSize();
+                at[1]++;
                 if (!local && (CLOUD.equals(v.getExportedTo()) || !exported)) continue;
             }
             if (exported) {
@@ -258,10 +260,14 @@ public class StorageService {
         m.put("favorites", Map.of("bytes", favoriteBytes, "count", favoriteCount));
         m.put("exported", Map.of("bytes", exportedBytes, "count", exportedCount));
         m.put("missing", Map.of("count", missingCount));
-        // Où sont les vidéos : ce PC seulement, PC + cloud, cloud seulement.
-        m.put("localOnly", Map.of("bytes", libraryBytes - both[0], "count", libraryCount - both[1]));
-        m.put("both", Map.of("bytes", both[0], "count", both[1]));
-        m.put("cloudOnly", Map.of("bytes", cloudOnly[0], "count", cloudOnly[1]));
+        // Où sont les vidéos : chacune n'est que dans un cloud, avec ou sans le fichier du PC.
+        Map<String, Object> places = new LinkedHashMap<>();
+        places.put("pc", Map.of("bytes", libraryBytes - drivePc[0] - s3Pc[0], "count", libraryCount - drivePc[1] - s3Pc[1]));
+        places.put("drivePc", Map.of("bytes", drivePc[0], "count", drivePc[1]));
+        places.put("drive", Map.of("bytes", drive[0], "count", drive[1]));
+        places.put("s3Pc", Map.of("bytes", s3Pc[0], "count", s3Pc[1]));
+        places.put("s3", Map.of("bytes", s3[0], "count", s3[1]));
+        m.put("places", places);
         m.put("orphans", Map.of("bytes", orphanBytes, "count", orphanCount));
         m.put("trash", Map.of("bytes", trash[0], "count", trash[1], "path", trashDir().toString()));
         m.put("thumbnails", Map.of("bytes", thumbs[0], "count", thumbs[1]));
@@ -349,6 +355,22 @@ public class StorageService {
         }
         list.sort(Comparator.comparing(m -> String.valueOf(m.get("sentAt")), Comparator.reverseOrder()));
         return list;
+    }
+
+    /** { bytes, seconds } pour télécharger ces vidéos du cloud ; seconds vaut 0 si la vitesse n'est pas connue. */
+    public Map<String, Long> downloadTime(List<Long> ids) {
+        long bytes = 0;
+        double seconds = 0;
+        boolean known = true;
+        Map<Integer, Long> speeds = new HashMap<>();
+        for (Video v : videoRepository.findAllById(ids)) {
+            if (!v.isInCloud() || hasLocalFile(v)) continue;
+            long speed = speeds.computeIfAbsent(v.cloudSlot(), meter::usualDown);
+            bytes += v.getCloudSize();
+            if (speed > 0) seconds += (double) v.getCloudSize() / speed;
+            else known = false;
+        }
+        return Map.of("bytes", bytes, "seconds", known ? (long) Math.ceil(seconds) : 0L);
     }
 
     boolean hasLocalFile(Video v) {
@@ -656,6 +678,28 @@ public class StorageService {
         discardCloudFile(previousAccount, previous); // ancienne version, remplacée
     }
 
+    /** Avant de changer de cloud : le fichier est sur ce PC (récupéré s'il le faut) et identique à la copie qui sera supprimée. */
+    void fetchToMove(Video v, StorageJob j, Runnable check) throws Exception {
+        if (!hasLocalFile(v)) {
+            if (!drives.of(v).isConnected()) throw new IOException("elle est dans " + drives.of(v).label() + ", qui n'est pas connecté");
+            downloadFromCloud(v, videosDir.resolve(v.getFileName()), j, check);
+        } else if (!sha256(videosDir.resolve(v.getFileName())).equals(v.getCloudSha256())) {
+            throw new IOException("le fichier du PC est différent de celui du cloud (abîmé ?) : rien n'a été déplacé");
+        }
+    }
+
+    /** Déplacement abandonné : le fichier récupéré exprès repart du PC, sa copie du cloud n'a pas bougé. */
+    void dropFetched(Long id) {
+        Video v = videoRepository.findById(id).orElse(null);
+        if (v == null || !Boolean.TRUE.equals(v.getExported()) || !v.isInCloud() || !hasLocalFile(v)) return;
+        try {
+            Path file = videosDir.resolve(v.getFileName());
+            if (sha256(file).equals(v.getCloudSha256())) Files.delete(file);
+        } catch (Exception e) {
+            log.warn("[CLOUD] Fichier récupéré de {} non supprimé du PC : {}", id, e.getMessage());
+        }
+    }
+
     /** L'envoi laisse passer autre chose, ou attend son heure ; il reprendra au même endroit. */
     static class PausedException extends RuntimeException {}
 
@@ -796,7 +840,7 @@ public class StorageService {
     }
 
     /** Récupère, déchiffre et vérifie le fichier avant de le mettre en place. */
-    private void downloadFromCloud(Video v, Path target, StorageJob j) throws Exception {
+    private void downloadFromCloud(Video v, Path target, StorageJob j, Runnable check) throws Exception {
         long size = v.getCloudSize();
         long base = j.bytesDone;
         Files.createDirectories(videosDir);
@@ -808,7 +852,10 @@ public class StorageService {
             try (InputStream in = drives.of(v).download(v.getCloudFileId(), CloudCrypto.encryptedSize(size));
                  java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(part, StandardOpenOption.CREATE,
                          StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
-                sha = CloudCrypto.decrypt(in, java.nio.channels.Channels.newOutputStream(channel), cloudKeys.key(), n -> j.bytesDone = base + n);
+                sha = CloudCrypto.decrypt(in, java.nio.channels.Channels.newOutputStream(channel), cloudKeys.key(), n -> {
+                    j.bytesDone = base + n;
+                    check.run();
+                });
                 channel.force(true);
             }
             if (v.getCloudSha256() == null || !MessageDigest.isEqual(sha, HexFormat.of().parseHex(v.getCloudSha256()))) {
@@ -816,6 +863,8 @@ public class StorageService {
             }
             Files.move(part, target, StandardCopyOption.ATOMIC_MOVE);
             meter.file(false, v.cloudSlot(), true);
+        } catch (PausedException | java.util.concurrent.CancellationException e) {
+            throw e;
         } catch (Exception e) {
             meter.file(false, v.cloudSlot(), false);
             throw e;
@@ -824,7 +873,7 @@ public class StorageService {
         }
     }
 
-    private void markLocal(Video v) {
+    void markLocal(Video v) {
         Video fresh = videoRepository.findById(v.getId()).orElse(v);
         fresh.setExported(false);
         fresh.setExportedAt(null);
@@ -846,7 +895,7 @@ public class StorageService {
             }
             try {
                 // La copie du cloud est gardée : elle se supprime à part.
-                if (fromCloud) downloadFromCloud(v, target, j);
+                if (fromCloud) downloadFromCloud(v, target, j, () -> {});
                 else if (!e.getValue().equals(target)) moveFile(e.getValue(), target, j);
                 markLocal(v);
                 if (playlistId == null) tempDownloads.deleteByVideoId(v.getId());
