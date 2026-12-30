@@ -1,7 +1,5 @@
 package com.local.ar44.service;
 
-import com.local.ar44.dto.AppConfig;
-import com.local.ar44.dto.Creator;
 import com.local.ar44.dto.PlaylistItem;
 import com.local.ar44.dto.TempDownload;
 import com.local.ar44.dto.Video;
@@ -29,17 +27,18 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
- * Gestion de l'espace disque : statistiques d'occupation, export de vidéos vers un autre disque
- * (la fiche reste dans l'application, marquée « exportée ») et réintégration des fichiers revenus.
- * Les fichiers gardent leur nom (déjà brouillé) : c'est ce nom qui permet de les reconnaître au retour.
+ * Fichiers des vidéos : occupation du disque, retour depuis le cloud, retrait du PC.
+ * Les fichiers gardent leur nom (déjà brouillé), sur le PC comme dans la fiche.
  */
 @Slf4j
 @Service
 public class StorageService {
 
     private final VideoRepository videoRepository;
-    private final AppConfigService appConfigService;
+    private final TrashService trash;
+    private final FileObfuscationService obfuscation;
     private static final String CLOUD = "Google Drive"; // valeur de exportedTo pour une vidéo expédiée, quel que soit le compte
+    private static final String IPAD = "iPad"; // pareil, pour une vidéo gardée seulement sur l'iPad
 
     private final CloudAccounts drives;
     private final CloudKeyService cloudKeys;
@@ -49,7 +48,6 @@ public class StorageService {
     private final ObjectMapper json;
     private final AtomicInteger waiting = new AtomicInteger(); // opérations qui attendent la fin d'un envoi
     private final Path videosDir;
-    private final Path thumbnailsDir;
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "storage-job");
         t.setDaemon(true);
@@ -59,17 +57,18 @@ public class StorageService {
     private volatile StorageJob job;
 
     public StorageService(VideoRepository videoRepository,
-                          AppConfigService appConfigService,
+                          TrashService trash,
+                          FileObfuscationService obfuscation,
                           CloudAccounts drives,
                           CloudKeyService cloudKeys,
                           TransferMeter meter,
                           TempDownloadRepository tempDownloads,
                           PlaylistItemRepository playlistItems,
                           ObjectMapper json,
-                          @Value("${app.videos.dir}") String videosDir,
-                          @Value("${app.thumbnails.dir}") String thumbnailsDir) {
+                          @Value("${app.videos.dir}") String videosDir) {
         this.videoRepository = videoRepository;
-        this.appConfigService = appConfigService;
+        this.trash = trash;
+        this.obfuscation = obfuscation;
         this.drives = drives;
         this.meter = meter;
         this.tempDownloads = tempDownloads;
@@ -77,70 +76,10 @@ public class StorageService {
         this.json = json;
         this.cloudKeys = cloudKeys;
         this.videosDir = Paths.get(videosDir).toAbsolutePath();
-        this.thumbnailsDir = Paths.get(thumbnailsDir).toAbsolutePath();
     }
-
-    // ------------------------------------------------------------------ réglages
 
     public Path trashDir() {
         return Paths.get(System.getProperty("user.dir"), "a_supprimer").toAbsolutePath();
-    }
-
-    public Path defaultReturnDir() {
-        return Paths.get(System.getProperty("user.dir"), "a_reintegrer").toAbsolutePath();
-    }
-
-    private Path exportDir() {
-        String dir = appConfigService.getConfig().getExportDir();
-        return dir == null || dir.isBlank() ? null : Paths.get(dir.trim()).toAbsolutePath();
-    }
-
-    private Path returnDir() {
-        String dir = appConfigService.getConfig().getReturnDir();
-        return dir == null || dir.isBlank() ? defaultReturnDir() : Paths.get(dir.trim()).toAbsolutePath();
-    }
-
-    public Map<String, Object> settings() {
-        Map<String, Object> m = new LinkedHashMap<>();
-        Path export = exportDir();
-        Path ret = returnDir();
-        m.put("exportDir", export == null ? "" : export.toString());
-        m.put("exportDirAvailable", export != null && Files.isDirectory(export));
-        m.put("returnDir", ret.toString());
-        m.put("returnDirAvailable", Files.isDirectory(ret));
-        m.put("defaultReturnDir", defaultReturnDir().toString());
-        m.put("videosDir", videosDir.toString());
-        return m;
-    }
-
-    public Map<String, Object> saveSettings(String exportDir, String returnDir) {
-        AppConfig config = appConfigService.getConfig();
-        if (exportDir != null) {
-            String d = exportDir.trim();
-            if (!d.isEmpty()) {
-                Path p = Paths.get(d).toAbsolutePath();
-                if (p.normalize().equals(videosDir.normalize())) {
-                    throw new IllegalArgumentException("Le dossier d'export doit être différent du dossier des vidéos.");
-                }
-                try {
-                    Files.createDirectories(p);
-                } catch (IOException e) {
-                    throw new IllegalArgumentException("Dossier d'export inaccessible : " + p);
-                }
-            }
-            config.setExportDir(d.isEmpty() ? null : d);
-        }
-        if (returnDir != null) {
-            String d = returnDir.trim();
-            config.setReturnDir(d.isEmpty() ? null : d);
-        }
-        appConfigService.saveConfig(config);
-        try {
-            Files.createDirectories(returnDir());
-        } catch (IOException ignored) {
-            // le dossier de retour sera créé plus tard
-        }
-        return settings();
     }
 
     // ------------------------------------------------------------------ statistiques
@@ -166,67 +105,18 @@ public class StorageService {
     }
 
     public Map<String, Object> overview() {
-        List<Video> videos = videoRepository.findAll();
         Set<String> knownFiles = new HashSet<>();
-
-        long libraryBytes = 0, archivedBytes = 0, favoriteBytes = 0, exportedBytes = 0;
-        int libraryCount = 0, archivedCount = 0, favoriteCount = 0, exportedCount = 0, missingCount = 0;
-        // { octets, nombre } : Drive + PC, Drive seulement, S3 + PC, S3 seulement
-        long[] drivePc = new long[2], drive = new long[2], s3Pc = new long[2], s3 = new long[2];
-        Map<String, long[]> byCreator = new HashMap<>();
-        List<Map<String, Object>> biggest = new ArrayList<>();
-
-        for (Video v : videos) {
+        long libraryBytes = 0;
+        int libraryCount = 0, missingCount = 0;
+        for (Video v : videoRepository.findAll()) {
             if (v.getFileName() != null) knownFiles.add(v.getFileName());
-            boolean exported = Boolean.TRUE.equals(v.getExported());
+            if (Boolean.TRUE.equals(v.getExported())) continue;
             long size = sizeOf(v);
-            if (v.isInCloud()) {
-                boolean local = !exported && size >= 0;
-                long[] at = CloudAccounts.isS3(v.cloudSlot()) ? (local ? s3Pc : s3) : (local ? drivePc : drive);
-                at[0] += v.getCloudSize();
-                at[1]++;
-                if (!local && (CLOUD.equals(v.getExportedTo()) || !exported)) continue;
-            }
-            if (exported) {
-                exportedCount++;
-                exportedBytes += Math.max(0, size);
-                continue;
-            }
-            if (size < 0) {
-                missingCount++;
-                continue;
-            }
-            libraryCount++;
-            libraryBytes += size;
-            if (Boolean.TRUE.equals(v.getArchived())) {
-                archivedCount++;
-                archivedBytes += size;
-            }
-            if (Boolean.TRUE.equals(v.getFavorite())) {
-                favoriteCount++;
-                favoriteBytes += size;
-            }
-            Set<Creator> creators = v.getCreators();
-            if (creators == null || creators.isEmpty()) {
-                byCreator.computeIfAbsent("Sans créateur", k -> new long[2]);
-                long[] a = byCreator.get("Sans créateur");
-                a[0] += size;
-                a[1]++;
-            } else {
-                for (Creator c : creators) {
-                    long[] a = byCreator.computeIfAbsent(c.getName(), k -> new long[2]);
-                    a[0] += size;
-                    a[1]++;
-                }
-            }
-            Map<String, Object> item = new LinkedHashMap<>();
-            item.put("id", v.getId());
-            item.put("title", v.getTitle());
-            item.put("size", size);
-            item.put("durationMs", v.getDurationMs());
-            biggest.add(item);
+            if (size >= 0) {
+                libraryCount++;
+                libraryBytes += size;
+            } else if (!v.isInCloud()) missingCount++;
         }
-        biggest.sort((a, b) -> Long.compare((Long) b.get("size"), (Long) a.get("size")));
 
         // Fichiers présents dans le dossier mais inconnus de l'application.
         long orphanBytes = 0;
@@ -246,39 +136,14 @@ public class StorageService {
                 log.warn("[STORAGE] Lecture du dossier vidéos impossible : {}", e.getMessage());
             }
         }
-
         long[] trash = folderSize(trashDir());
-        long[] thumbs = folderSize(thumbnailsDir);
-        long[] returned = folderSize(returnDir());
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("videosDisk", diskInfo(videosDir));
-        Path export = exportDir();
-        m.put("exportDisk", export != null && Files.isDirectory(export) ? diskInfo(export) : null);
         m.put("library", Map.of("bytes", libraryBytes, "count", libraryCount));
-        m.put("archived", Map.of("bytes", archivedBytes, "count", archivedCount));
-        m.put("favorites", Map.of("bytes", favoriteBytes, "count", favoriteCount));
-        m.put("exported", Map.of("bytes", exportedBytes, "count", exportedCount));
         m.put("missing", Map.of("count", missingCount));
-        // Où sont les vidéos : chacune n'est que dans un cloud, avec ou sans le fichier du PC.
-        Map<String, Object> places = new LinkedHashMap<>();
-        places.put("pc", Map.of("bytes", libraryBytes - drivePc[0] - s3Pc[0], "count", libraryCount - drivePc[1] - s3Pc[1]));
-        places.put("drivePc", Map.of("bytes", drivePc[0], "count", drivePc[1]));
-        places.put("drive", Map.of("bytes", drive[0], "count", drive[1]));
-        places.put("s3Pc", Map.of("bytes", s3Pc[0], "count", s3Pc[1]));
-        places.put("s3", Map.of("bytes", s3[0], "count", s3[1]));
-        m.put("places", places);
         m.put("orphans", Map.of("bytes", orphanBytes, "count", orphanCount));
         m.put("trash", Map.of("bytes", trash[0], "count", trash[1], "path", trashDir().toString()));
-        m.put("thumbnails", Map.of("bytes", thumbs[0], "count", thumbs[1]));
-        m.put("returnFolder", Map.of("bytes", returned[0], "count", returned[1]));
-        m.put("topCreators", byCreator.entrySet().stream()
-                .sorted((a, b) -> Long.compare(b.getValue()[0], a.getValue()[0]))
-                .limit(10)
-                .map(e -> Map.<String, Object>of("name", e.getKey(), "bytes", e.getValue()[0], "count", e.getValue()[1]))
-                .toList());
-        m.put("biggest", biggest.subList(0, Math.min(10, biggest.size())));
-        m.put("settings", settings());
         return m;
     }
 
@@ -313,26 +178,6 @@ public class StorageService {
             log.warn("[STORAGE] Taille de {} impossible : {}", dir, e.getMessage());
         }
         return r;
-    }
-
-    /** Vidéos exportées, avec l'endroit où leur fichier est retrouvé. */
-    public List<Map<String, Object>> exportedList() {
-        Path ret = returnDir();
-        Path export = exportDir();
-        List<Map<String, Object>> list = new ArrayList<>();
-        for (Video v : videoRepository.findAll()) {
-            if (!Boolean.TRUE.equals(v.getExported()) || CLOUD.equals(v.getExportedTo())) continue;
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", v.getId());
-            m.put("title", v.getTitle());
-            m.put("size", v.getExportedSize());
-            m.put("exportedAt", v.getExportedAt());
-            m.put("exportedTo", v.getExportedTo());
-            m.put("location", locate(v, ret, export).getKey());
-            list.add(m);
-        }
-        list.sort(Comparator.comparing(m -> String.valueOf(m.get("exportedAt")), Comparator.reverseOrder()));
-        return list;
     }
 
     /** Vidéos ayant une copie dans le cloud, encore sur ce PC ou non. */
@@ -377,58 +222,7 @@ public class StorageService {
         return v.getFileName() != null && Files.isRegularFile(videosDir.resolve(v.getFileName()));
     }
 
-    /** Où se trouve le fichier d'une vidéo exportée : library | return | export | cloud | missing. */
-    private Map.Entry<String, Path> locate(Video v, Path ret, Path export) {
-        String name = v.getFileName();
-        if (name == null) return Map.entry("missing", Paths.get(""));
-        Path inLibrary = videosDir.resolve(name);
-        if (Files.isRegularFile(inLibrary)) return Map.entry("library", inLibrary);
-        if (ret != null) {
-            Path p = ret.resolve(name);
-            if (Files.isRegularFile(p)) return Map.entry("return", p);
-        }
-        if (export != null) {
-            Path p = export.resolve(name);
-            if (Files.isRegularFile(p)) return Map.entry("export", p);
-        }
-        if (v.getExportedTo() != null) {
-            Path p = Paths.get(v.getExportedTo()).resolve(name);
-            if (Files.isRegularFile(p)) return Map.entry("export", p);
-        }
-        if (v.isInCloud()) return Map.entry("cloud", Paths.get(""));
-        return Map.entry("missing", Paths.get(""));
-    }
-
     // ------------------------------------------------------------------ tâches
-
-    public synchronized StorageJob startExport(List<Long> ids) {
-        ensureIdle();
-        Path export = exportDir();
-        if (export == null) throw new IllegalArgumentException("Choisis d'abord le dossier d'export (sur l'autre disque).");
-        try {
-            Files.createDirectories(export);
-        } catch (IOException e) {
-            throw new IllegalArgumentException("Dossier d'export inaccessible : " + export + " (disque branché ?)");
-        }
-        List<Video> videos = videoRepository.findAllById(ids).stream()
-                .filter(v -> !Boolean.TRUE.equals(v.getExported()) && v.getFileName() != null)
-                .toList();
-        if (videos.isEmpty()) throw new IllegalArgumentException("Aucune vidéo à exporter.");
-        long needed = videos.stream().mapToLong(this::sizeOf).filter(s -> s > 0).sum();
-        try {
-            long free = Files.getFileStore(export).getUsableSpace();
-            if (!sameStore(videosDir, export) && needed > free) {
-                throw new IllegalArgumentException("Pas assez de place sur le disque d'export : il faut "
-                        + human(needed) + ", il reste " + human(free) + ".");
-            }
-        } catch (IOException ignored) {
-            // on tente quand même
-        }
-        StorageJob j = new StorageJob("export", videos.size(), needed);
-        job = j;
-        submit(j, () -> runExport(j, videos, export));
-        return j;
-    }
 
     /** Remet des vidéos sur le PC à la demande de l'utilisateur : elles y restent. */
     public StorageJob startReintegrate(List<Long> ids) {
@@ -486,53 +280,42 @@ public class StorageService {
 
     private synchronized StorageJob startReintegrate(List<Long> ids, Long playlistId) {
         ensureIdle();
-        Path ret = returnDir();
-        Path export = exportDir();
-        List<Video> candidates = (ids == null || ids.isEmpty() ? videoRepository.findAll() : videoRepository.findAllById(ids))
-                .stream()
-                // Un fichier local disparu dont le cloud a une copie se récupère aussi.
-                .filter(v -> Boolean.TRUE.equals(v.getExported()) || (v.isInCloud() && !hasLocalFile(v))).toList();
-        boolean onlyReturnFolder = ids == null || ids.isEmpty();
-        if (!onlyReturnFolder) candidates = candidates.stream().sorted(Comparator.comparingInt(v -> ids.indexOf(v.getId()))).toList();
-        List<Map.Entry<Video, Path>> found = new ArrayList<>();
-        long bytes = 0, fromCloud = 0;
-        for (Video v : candidates) {
-            Map.Entry<String, Path> loc = locate(v, ret, export);
-            if (loc.getKey().equals("missing")) continue;
-            if (onlyReturnFolder && !loc.getKey().equals("return") && !loc.getKey().equals("library")) continue;
-            found.add(Map.entry(v, loc.getValue()));
-            if (loc.getKey().equals("cloud")) {
-                bytes += v.getCloudSize();
-                fromCloud += v.getCloudSize();
-                continue;
-            }
-            try {
-                bytes += Files.size(loc.getValue());
-            } catch (IOException ignored) {
-                // taille inconnue
-            }
-        }
-        if (found.isEmpty()) {
-            throw new IllegalArgumentException(onlyReturnFolder
-                    ? "Aucune vidéo exportée trouvée dans le dossier de retour : " + ret
-                    : "Fichier introuvable (dossier de retour ou disque d'export non branché).");
-        }
+        // Un fichier local disparu dont le cloud a une copie se récupère aussi.
+        List<Video> found = videoRepository.findAllById(ids).stream()
+                .filter(v -> Boolean.TRUE.equals(v.getExported()) || !hasLocalFile(v))
+                .filter(v -> v.isInCloud() || hasLocalFile(v))
+                .sorted(Comparator.comparingInt(v -> ids.indexOf(v.getId()))).toList();
+        if (found.isEmpty()) throw new IllegalArgumentException("Aucune de ces vidéos n'est à récupérer dans le cloud.");
+        long bytes = found.stream().filter(v -> !hasLocalFile(v)).mapToLong(Video::getCloudSize).sum();
         // Toute la liste doit tenir : mieux vaut le dire avant que de s'arrêter au milieu.
         try {
             Files.createDirectories(videosDir);
             long free = Files.getFileStore(videosDir).getUsableSpace();
-            if (fromCloud > 0 && fromCloud + 200L * 1024 * 1024 > free) {
-                throw new IllegalArgumentException("Pas assez de place sur le PC : il faut " + human(fromCloud) + ", il reste " + human(free) + ".");
+            if (bytes > 0 && bytes + 200L * 1024 * 1024 > free) {
+                throw new IllegalArgumentException("Pas assez de place sur le PC : il faut " + human(bytes) + ", il reste " + human(free) + ".");
             }
         } catch (IOException e) {
             throw new IllegalArgumentException("Dossier des vidéos inaccessible : " + e.getMessage());
         }
-        if (playlistId != null) {
-            found.stream().filter(e -> e.getValue().toString().isEmpty()).forEach(e -> hold(e.getKey().getId(), playlistId));
-        }
+        if (playlistId != null) found.stream().filter(v -> !hasLocalFile(v)).forEach(v -> hold(v.getId(), playlistId));
         StorageJob j = new StorageJob("reintegrate", found.size(), bytes);
         job = j;
         submit(j, () -> runReintegrate(j, found, playlistId));
+        return j;
+    }
+
+    /**
+     * Ne garde ces vidéos que sur l'iPad : le fichier du PC part dans a_supprimer et la copie du cloud est retirée.
+     * Seulement pour celles que l'utilisateur a déclarées sur l'iPad.
+     */
+    public synchronized StorageJob startIpadOnly(List<Long> ids) {
+        ensureIdle();
+        List<Video> videos = videoRepository.findAllById(ids);
+        if (videos.isEmpty()) throw new IllegalArgumentException("Aucune vidéo.");
+        if (!videos.stream().allMatch(Video::isOnIpad)) throw new IllegalArgumentException("Une de ces vidéos n'est pas sur l'iPad : rien n'a été retiré.");
+        StorageJob j = new StorageJob("ipad-only", videos.size(), 0);
+        job = j;
+        submit(j, () -> runIpadOnly(j, videos));
         return j;
     }
 
@@ -582,32 +365,6 @@ public class StorageService {
 
     public Map<String, Object> currentJob() {
         return job == null ? null : job.toMap();
-    }
-
-    private void runExport(StorageJob j, List<Video> videos, Path export) {
-        for (Video v : videos) {
-            j.current = v.getTitle();
-            Path source = videosDir.resolve(v.getFileName());
-            Path target = export.resolve(v.getFileName());
-            try {
-                if (!Files.isRegularFile(source)) throw new IOException("fichier absent du dossier des vidéos");
-                long size = Files.size(source);
-                moveFile(source, target, j);
-                Video fresh = videoRepository.findById(v.getId()).orElse(v);
-                fresh.setExported(true);
-                fresh.setExportedAt(LocalDateTime.now());
-                fresh.setExportedSize(size);
-                fresh.setExportedTo(export.toString());
-                videoRepository.save(fresh);
-                j.ok++;
-                log.info("[STORAGE] Exportée : {} -> {}", v.getId(), target);
-            } catch (Exception e) {
-                j.errors.add(v.getTitle() + " : " + e.getMessage());
-                log.warn("[STORAGE] Export impossible pour {} : {}", v.getId(), e.getMessage());
-            }
-            j.done++;
-        }
-        j.finish();
     }
 
     /** Copie vérifiée (taille et empreinte contrôlées par le service) ; rien à renvoyer si le cloud a déjà ce contenu. */
@@ -792,12 +549,7 @@ public class StorageService {
                 drives.of(v).delete(v.getCloudFileId());
                 Video fresh = videoRepository.findById(v.getId()).orElse(null);
                 if (fresh != null) {
-                    fresh.setCloudFileId(null);
-                    fresh.setCloudAccount(null);
-                    fresh.setCloudSha256(null);
-                    fresh.setCloudSize(null);
-                    fresh.setCloudAt(null);
-                    fresh.setCloudForFile(null);
+                    forgetCloud(fresh);
                     videoRepository.save(fresh);
                 }
                 tempDownloads.deleteByVideoId(v.getId()); // plus que sur le PC : elle y reste
@@ -812,11 +564,82 @@ public class StorageService {
         j.finish();
     }
 
-    /** Avant de supprimer la copie du cloud : l'autre existe et son contenu est intact. */
+    private void runIpadOnly(StorageJob j, List<Video> videos) {
+        for (Video asked : videos) {
+            Video v = videoRepository.findById(asked.getId()).orElse(asked);
+            j.current = v.getTitle();
+            try {
+                if (!v.isOnIpad()) throw new IOException("elle n'est plus sur l'iPad");
+                long size = Math.max(0, hasLocalFile(v) ? Files.size(videosDir.resolve(v.getFileName())) : v.isInCloud() ? v.getCloudSize() : sizeOf(v));
+                if (hasLocalFile(v)) {
+                    trash.moveToTrash(videosDir.resolve(v.getFileName()), v.getId(), "Vidéo gardée sur l'iPad");
+                    if (hasLocalFile(v)) throw new IOException("son fichier est utilisé (vidéo en cours de lecture ?)");
+                }
+                String cloudId = v.getCloudFileId();
+                int account = v.cloudSlot();
+                forgetCloud(v);
+                v.setExported(true);
+                v.setExportedAt(LocalDateTime.now());
+                v.setExportedSize(size);
+                v.setExportedTo(IPAD);
+                videoRepository.save(v);
+                tempDownloads.deleteByVideoId(v.getId());
+                discardCloudFile(account, cloudId);
+                j.ok++;
+                log.warn("[STORAGE] Vidéo {} gardée seulement sur l'iPad", v.getId());
+            } catch (Exception e) {
+                j.errors.add(v.getTitle() + " : " + e.getMessage());
+                log.warn("[STORAGE] Vidéo {} non retirée : {}", v.getId(), e.getMessage());
+            }
+            j.done++;
+        }
+        j.finish();
+    }
+
+    /**
+     * Le fichier d'une vidéo gardée seulement sur l'iPad revient sur le PC. Il en était sorti par l'application :
+     * il doit avoir exactement la même taille.
+     */
+    public synchronized void restoreFromIpad(Long id, InputStream plain) throws IOException {
+        Video v = videoRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Vidéo inconnue."));
+        if (!v.isOnIpad() || v.isInCloud() || !Boolean.TRUE.equals(v.getExported()) || hasLocalFile(v)) {
+            throw new IllegalArgumentException("Cette vidéo n'est pas seulement sur l'iPad.");
+        }
+        Files.createDirectories(videosDir);
+        Path target = videosDir.resolve(v.getFileName());
+        Path part = target.resolveSibling(target.getFileName() + ".part");
+        try {
+            long pos = 0;
+            try (OutputStream out = Files.newOutputStream(part)) {
+                byte[] buffer = new byte[1024 * 1024];
+                for (int n; (n = plain.read(buffer)) > 0; pos += n) {
+                    obfuscation.transform(buffer, 0, n, pos);
+                    out.write(buffer, 0, n);
+                }
+            }
+            if (v.getExportedSize() != null && v.getExportedSize() > 0 && pos != v.getExportedSize()) {
+                throw new IllegalArgumentException("Ce fichier n'a pas la même taille que l'original : rien n'a changé.");
+            }
+            Files.move(part, target, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(part);
+        }
+        markLocal(v);
+    }
+
+    private static void forgetCloud(Video v) {
+        v.setCloudFileId(null);
+        v.setCloudAccount(null);
+        v.setCloudSha256(null);
+        v.setCloudSize(null);
+        v.setCloudAt(null);
+        v.setCloudForFile(null);
+    }
+
+    /** Avant de supprimer la copie du cloud : le fichier du PC existe et son contenu est intact. */
     private void checkOtherCopy(Video v) throws Exception {
-        Map.Entry<String, Path> other = locate(v, returnDir(), exportDir());
-        if (other.getValue().toString().isEmpty()) throw new IOException("elle n'existe que dans le cloud : récupère-la d'abord");
-        if (v.isInCloud() && !sha256(other.getValue()).equals(v.getCloudSha256())) {
+        if (!hasLocalFile(v)) throw new IOException("elle n'existe que dans le cloud : récupère-la d'abord");
+        if (v.isInCloud() && !sha256(videosDir.resolve(v.getFileName())).equals(v.getCloudSha256())) {
             throw new IOException("le fichier du PC est différent de celui du cloud (abîmé ?) : copie du cloud gardée");
         }
     }
@@ -882,12 +705,10 @@ public class StorageService {
         videoRepository.save(fresh);
     }
 
-    private void runReintegrate(StorageJob j, List<Map.Entry<Video, Path>> found, Long playlistId) {
-        for (Map.Entry<Video, Path> e : found) {
-            Video v = e.getKey();
+    private void runReintegrate(StorageJob j, List<Video> found, Long playlistId) {
+        for (Video v : found) {
             j.current = v.getTitle();
-            Path target = videosDir.resolve(v.getFileName());
-            boolean fromCloud = e.getValue().toString().isEmpty();
+            boolean fromCloud = !hasLocalFile(v);
             // Playlist supprimée ou lecteur fermé entre-temps : plus la peine.
             if (playlistId != null && fromCloud && !tempDownloads.existsByVideoIdAndPlaylistIdAndReleasedFalse(v.getId(), playlistId)) {
                 j.done++;
@@ -895,66 +716,18 @@ public class StorageService {
             }
             try {
                 // La copie du cloud est gardée : elle se supprime à part.
-                if (fromCloud) downloadFromCloud(v, target, j, () -> {});
-                else if (!e.getValue().equals(target)) moveFile(e.getValue(), target, j);
+                if (fromCloud) downloadFromCloud(v, videosDir.resolve(v.getFileName()), j, () -> {});
                 markLocal(v);
                 if (playlistId == null) tempDownloads.deleteByVideoId(v.getId());
                 j.ok++;
-                log.info("[STORAGE] Réintégrée : {}", v.getId());
+                log.info("[STORAGE] Récupérée : {}", v.getId());
             } catch (Exception ex) {
                 j.errors.add(v.getTitle() + " : " + ex.getMessage());
-                log.warn("[STORAGE] Réintégration impossible pour {} : {}", v.getId(), ex.getMessage());
+                log.warn("[STORAGE] Récupération impossible pour {} : {}", v.getId(), ex.getMessage());
             }
             j.done++;
         }
         j.finish();
-    }
-
-    /**
-     * Déplace un fichier, même vers un autre disque : copie avec suivi de progression, vérification de
-     * la taille, puis suppression de l'original. Si l'original ne peut pas être supprimé (fichier en
-     * cours de lecture), la copie est retirée et rien n'est changé.
-     */
-    private void moveFile(Path source, Path target, StorageJob j) throws IOException {
-        long size = Files.size(source);
-        if (Files.exists(target)) {
-            if (Files.size(target) == size) {
-                deleteWithRetry(source);
-                j.bytesDone += size;
-                return;
-            }
-            throw new IOException("un autre fichier du même nom existe déjà dans " + target.getParent());
-        }
-        Files.createDirectories(target.getParent());
-        if (sameStore(source.getParent(), target.getParent())) {
-            Files.move(source, target);
-            j.bytesDone += size;
-            return;
-        }
-        Path part = target.resolveSibling(target.getFileName() + ".part");
-        try (InputStream in = Files.newInputStream(source);
-             OutputStream out = Files.newOutputStream(part, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-            byte[] buffer = new byte[4 * 1024 * 1024];
-            int n;
-            while ((n = in.read(buffer)) > 0) {
-                out.write(buffer, 0, n);
-                j.bytesDone += n;
-            }
-        } catch (IOException e) {
-            Files.deleteIfExists(part);
-            throw e;
-        }
-        if (Files.size(part) != size) {
-            Files.deleteIfExists(part);
-            throw new IOException("copie incomplète");
-        }
-        Files.move(part, target, StandardCopyOption.ATOMIC_MOVE);
-        try {
-            deleteWithRetry(source);
-        } catch (IOException e) {
-            Files.deleteIfExists(target);
-            throw new IOException("le fichier d'origine est utilisé (vidéo en cours de lecture ?)");
-        }
     }
 
     private void deleteWithRetry(Path p) throws IOException {
@@ -974,16 +747,6 @@ public class StorageService {
             }
         }
         throw last == null ? new IOException("suppression impossible") : last;
-    }
-
-    private boolean sameStore(Path a, Path b) {
-        try {
-            Path ra = a.toAbsolutePath().getRoot();
-            Path rb = b.toAbsolutePath().getRoot();
-            return ra != null && ra.equals(rb) && Files.getFileStore(a).equals(Files.getFileStore(b));
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     static String human(long bytes) {

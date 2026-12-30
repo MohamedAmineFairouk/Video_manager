@@ -1,4 +1,4 @@
-// Déplacements de vidéos (disque d'export, cloud) : le serveur travaille en tâche de fond, ce
+// Déplacements de vidéos (cloud, iPad) : le serveur travaille en tâche de fond, ce
 // module suit l'avancement quelle que soit la page affichée et notifie la fin.
 import { useSyncExternalStore } from 'react'
 import { api } from './api/client'
@@ -7,7 +7,7 @@ import { toast } from './toast'
 
 const POLL_MS = 700
 const DONE = {
-  export: { icon: '📤', one: 'vidéo exportée', many: 'vidéos exportées' },
+  'ipad-only': { icon: '📱', one: 'vidéo gardée seulement sur l’iPad', many: 'vidéos gardées seulement sur l’iPad' },
   queue: { one: 'vidéo envoyée dans le cloud', many: 'vidéos envoyées dans le cloud' },
   'cloud-remove': { icon: '🗑️', one: 'vidéo supprimée du cloud', many: 'vidéos supprimées du cloud' },
   reintegrate: { icon: '📥', one: 'vidéo récupérée', many: 'vidéos récupérées' },
@@ -31,7 +31,7 @@ function publish() {
 }
 
 function notifyEnd(j) {
-  const d = DONE[j.kind] || DONE.export
+  const d = DONE[j.kind]
   if (j.ok && !forPlayer) {
     const text = plural(j.ok, d)
     toast.success(text, { icon: d.icon, duration: 8000 })
@@ -150,7 +150,7 @@ export function queueDelayText() {
   return undefined
 }
 
-/** Lance une tâche (export, suppression du cloud, réintégration) et la suit. */
+/** Lance une tâche (retour sur le PC, suppression du cloud) et la suit. */
 export async function startStorageJob(path, body) {
   job = await api.post(path, body)
   forPlayer = false

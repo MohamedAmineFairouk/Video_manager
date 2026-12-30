@@ -5,9 +5,10 @@ import { levelToFilledStars } from '../utils'
 
 // Tris par critère : recliquer sur le critère actif inverse le sens (quand il en a deux).
 const SORTS = [
+  { id: 'note', icon: '🏅', label: 'Note', options: [['note-desc', 'Meilleures notes d’abord', '↓'], ['note-asc', 'Moins bonnes notes d’abord', '↑']] },
   { id: 'level', icon: '★', label: 'Étoiles', options: [['level-desc', 'Meilleures d’abord', '↓'], ['level-asc', 'Moins bonnes d’abord', '↑']] },
   { id: 'name', icon: 'Az', label: 'Nom', options: [['name-asc', 'De A à Z', '↓'], ['name-desc', 'De Z à A', '↑']] },
-  { id: 'date', icon: '🕘', label: 'Date', options: [['recent', 'Plus récentes d’abord', '↓'], ['oldest', 'Plus anciennes d’abord', '↑']] },
+  { id: 'date', icon: '🕘', label: 'Date', options: [['last-seen', 'Vues récemment', '👁'], ['recent', 'Ajoutées récemment', '↓'], ['oldest', 'Plus anciennes d’abord', '↑']] },
   { id: 'views', icon: '👁', label: 'Vues', options: [['most-viewed', 'Plus vues d’abord', '↓'], ['least-viewed', 'Moins vues d’abord', '↑']] },
   { id: 'duration', icon: '⏱', label: 'Durée', options: [['longest', 'Plus longues d’abord', '↓']] },
 ]
@@ -25,6 +26,7 @@ const LOCATIONS = [
   { group: 'cloud', id: 'drive', icon: '☁️', label: 'Google Drive', title: 'vidéos dans un Google Drive' },
   { group: 'cloud', id: 's3', icon: '📡', label: 'S3', title: 'vidéos dans le S3, lues en streaming' },
   { group: 'cloud', id: 'none', icon: '🔒', label: 'Dans aucun cloud', title: 'vidéos sans copie dans un cloud' },
+  { group: 'ipad', id: 'yes', icon: '📱', label: 'Sur l’iPad', title: 'vidéos copiées sur l’iPad' },
   { group: 'pc', id: 'yes', icon: '💻', label: 'Sur le PC', title: 'à combiner avec Drive ou S3 pour voir celles qui sont aux deux endroits' },
   { group: 'pc', id: 'no', icon: '📤', label: 'Pas sur le PC', title: 'à combiner avec Drive ou S3 pour voir celles qui ne sont que là' },
 ]
@@ -59,12 +61,12 @@ function AnimatedNumber({ value }) {
 
 // Panneau de filtres de la sidebar, piloté par useVideoFilters (même style que le régulateur de son).
 // `extraSortOptions` ajoute des tris en tête de liste (ex. ordre de la playlist) ;
-// `showArchivedToggle` et `showFavoriteToggle` masquent les boutons 📦 et ♥ (le filtre garde alors sa valeur par défaut).
-export default function VideoFilterPanel({ filters, creators, tags, extraSortOptions = [], showArchivedToggle = true, showFavoriteToggle = true }) {
+// `showArchivedToggle` masque le bouton 📦 (le filtre garde alors sa valeur par défaut).
+export default function VideoFilterPanel({ filters, creators, tags, extraSortOptions = [], showArchivedToggle = true }) {
   const {
     videos, filtered, activeCount, canReset,
     sort, setSort, creatorFilter, setCreatorFilter, creatorMatch, setCreatorMatch, creatorCounts, creatorExtraOptions,
-    tagFilter, toggleTagFilter, levelFilter, setLevelFilter, favoriteOnly, setFavoriteOnly,
+    tagFilter, toggleTagFilter, levelFilter, setLevelFilter,
     archivedFilter, cycleArchivedFilter, locationFilter, setLocationFilter, locationCounts, resetFilters,
   } = filters
   const [resetTurns, setResetTurns] = useState(0)
@@ -164,7 +166,7 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
             const count = locationCounts[l.group][l.id]
             return (
               <button
-                key={l.id}
+                key={`${l.group}-${l.id}`}
                 type="button"
                 className={`fp-place ${l.group} ${active ? 'active' : ''}`}
                 aria-pressed={active}
@@ -201,23 +203,10 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
       )}
 
       <div className="fp-toggles">
-        {showFavoriteToggle && (
-          <button
-            type="button"
-            className={`fp-toggle favorite ${favoriteOnly ? 'active' : ''}`}
-            aria-pressed={favoriteOnly}
-            title={favoriteOnly ? 'Afficher toutes les vidéos' : 'N’afficher que les favoris'}
-            onClick={() => setFavoriteOnly(!favoriteOnly)}
-          >
-            <span className="fp-toggle-icon">♥</span>
-            <span className="fp-toggle-label">Favoris</span>
-            <span className="fp-toggle-state">{favoriteOnly ? 'Seuls' : 'Tous'}</span>
-          </button>
-        )}
         {showArchivedToggle && (
           <button
             type="button"
-            className={`fp-toggle ${archivedFilter !== 'hide' ? 'active' : ''}`}
+            className={`fp-toggle ${archivedFilter !== 'show' ? 'active' : ''}`}
             title={ARCHIVED_TITLES[archivedFilter]}
             onClick={cycleArchivedFilter}
           >

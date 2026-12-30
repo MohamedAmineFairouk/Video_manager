@@ -6,7 +6,9 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface VideoWatchLogRepository extends JpaRepository<VideoWatchLog, Long> {
-    long countByVideoId(Long videoId);
+    /** { videoId, date } de chaque vue */
+    @org.springframework.data.jpa.repository.Query("select w.videoId, w.watchedAt from VideoWatchLog w where w.videoId is not null")
+    java.util.List<Object[]> viewDates();
 
     java.util.List<VideoWatchLog> findByVideoId(Long videoId);
 

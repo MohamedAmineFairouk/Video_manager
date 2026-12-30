@@ -15,7 +15,7 @@ function setGroupDragImage(e, count) {
 }
 
 export default function VideoGrid({
-  videos, onOpen, onToggleFavorite, emptyMessage = 'Aucune vidéo trouvée.',
+  videos, onOpen, emptyMessage = 'Aucune vidéo trouvée.',
   extraAction, onPlayNext, onAddToQueue, viewMode = 'grid', gridSize = 'medium',
   selectable, selectedIds, onToggleSelect, onMarqueeSelect, onClearSelection,
   reorderable, onReorder,
@@ -168,7 +168,7 @@ export default function VideoGrid({
 
   // Only start a marquee when pressing directly on the grid's empty background -
   // any click that lands on a card (or one of its buttons/checkbox) must keep
-  // behaving normally (open video, toggle favorite, toggle its own checkbox...).
+  // behaving normally (open video, toggle its own checkbox...).
   const handleContainerMouseDown = (e) => { if (e.target === e.currentTarget) startMarquee(e) }
 
   return (
@@ -188,7 +188,6 @@ export default function VideoGrid({
             video={video}
             layout={viewMode}
             onOpen={() => onOpen(video)}
-            onToggleFavorite={onToggleFavorite}
             extraAction={extraAction}
             onPlayNext={onPlayNext}
             onAddToQueue={onAddToQueue}

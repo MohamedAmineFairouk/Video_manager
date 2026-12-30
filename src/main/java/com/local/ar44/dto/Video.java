@@ -44,10 +44,7 @@ public class Video {
     private Integer sourceIndex; // vlc:id
     private String thumbnailUrl;
     private LocalDateTime createdAt;
-    private Boolean favorite = false;
-    private LocalDateTime favoriteAt;
     private LocalDateTime lastWatchedAt;
-    private Integer favoriteOrder; // new field to store explicit order in favorites/playlists
     private Boolean archived = false;
     private LocalDateTime archivedAt;
 
@@ -76,6 +73,14 @@ public class Video {
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isInCloud() {
         return cloudFileId != null && fileName != null && fileName.equals(cloudForFile);
+    }
+
+    // Copiée sur l'iPad : fileName au moment de la copie (périmée si le fichier a changé), null si elle n'y est pas.
+    private String ipadForFile;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isOnIpad() {
+        return ipadForFile != null && ipadForFile.equals(fileName);
     }
 
     @Column(columnDefinition = "TEXT")

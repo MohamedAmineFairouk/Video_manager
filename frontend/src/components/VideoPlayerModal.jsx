@@ -15,6 +15,7 @@ import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
 import { queueDelayText, sendToCloudQueue, useStorageJob } from '../storageJob'
 import DownloadTime from './DownloadTime'
+import { NoteBadge } from './VideoCard'
 import ExportDialog from './ExportDialog'
 
 const VOLUME_STORAGE_KEY = 'ar44.player.volume'
@@ -365,13 +366,6 @@ export default function VideoPlayerModal() {
     if (index < queue.length - 1) handleGoTo(index + 1)
   }
 
-  const toggleFavorite = async () => {
-    await api.get(`/videos/favorite/toggle?id=${video.id}`)
-    applyVideoUpdate({ ...video, favorite: !video.favorite })
-    if (video.favorite) toast.info('Retirée des favoris', { icon: '♡' })
-    else toast.success('Ajoutée aux favoris', { icon: '♥' })
-  }
-
   // ---------- Export vers le cloud ----------
   const [exportOpen, setExportOpen] = useState(false)
   // Vers le cloud : en tâche de fond, la notification arrive à la fin. Expédier ferme le lecteur,
@@ -580,11 +574,11 @@ export default function VideoPlayerModal() {
                 <div className="up-next-video-title">{v.title || v.fileName || 'Vidéo sans titre'}</div>
                 {v.creators?.length > 0 && <div className="up-next-meta">{v.creators.join(', ')}</div>}
                 <div className="up-next-meta up-next-stats">
+                  <NoteBadge note={v.note} />
                   <span className="up-next-stars">{'★'.repeat(levelToFilledStars(v.sourceIndex))}</span>
                   <span>{v.viewCount || 0} vue{(v.viewCount || 0) > 1 ? 's' : ''}</span>
-                  {v.favorite && <span className="up-next-fav" title="Favori">♥</span>}
                   {v.archived && <span title="Archivée">📦</span>}
-                  {v.exported && <span title={isComing(v) ? 'En téléchargement depuis le cloud' : v.streamable ? 'Lue directement depuis le cloud' : 'Pas sur ce PC'}>{isComing(v) ? '⏳' : v.cloud ? '☁' : '📤'}</span>}
+                  {v.exported && <span title={isComing(v) ? 'En téléchargement depuis le cloud' : v.streamable ? 'Lue directement depuis le cloud' : 'Pas sur ce PC'}>{isComing(v) ? '⏳' : v.streamable ? '📡' : v.cloud ? '☁' : '📱'}</span>}
                 </div>
                 {v.tags?.length > 0 && (
                   <div className="up-next-meta up-next-tags-line" title={v.tags.join(', ')}>
@@ -631,16 +625,16 @@ export default function VideoPlayerModal() {
                 )}
                 {isExported && !isComing(video) && (
                   <div className="exported-overlay">
-                    <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📤'}</div>
-                    <b>{video.cloud ? 'Vidéo dans le cloud' : 'Vidéo exportée sur un autre disque'}</b>
-                    <span>{video.cloud ? 'Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.' : 'Branche le disque d’export ou dépose son fichier dans le dossier de retour, puis réintègre-la.'}</span>
+                    <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📱'}</div>
+                    <b>{video.cloud ? 'Vidéo dans le cloud' : 'Vidéo seulement sur l’iPad'}</b>
+                    <span>{video.cloud ? 'Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.' : 'Regarde-la sur l’iPad. Pour la remettre ici, copie son fichier sur le PC puis lance reorganiser.py retour.'}</span>
                     {video.cloud && <span className="dl-time"><DownloadTime ids={[video.id]} job={null} /></span>}
                     {video.cloud && playlistInfo && reintegration !== 'running' && (
                       <button type="button" className="btn" title="Elle quittera le PC quand la playlist sera supprimée" onClick={() => reintegrateNow(true)}>⏳ Télécharger pour cette playlist</button>
                     )}
-                    <button type="button" className={video.cloud && playlistInfo && reintegration !== 'running' ? 'btn-secondary' : 'btn'} disabled={reintegration === 'running'} onClick={() => reintegrateNow()}>
-                      {video.cloud && playlistInfo && reintegration !== 'running' ? '📌 Télécharger et garder sur le PC' : reintegration === 'running' ? `Récupération…${recoverPct != null ? ` ${recoverPct} %` : ''}` : video.cloud ? '📥 Récupérer maintenant' : '📥 Réintégrer maintenant'}
-                    </button>
+                    {video.cloud && <button type="button" className={video.cloud && playlistInfo && reintegration !== 'running' ? 'btn-secondary' : 'btn'} disabled={reintegration === 'running'} onClick={() => reintegrateNow()}>
+                      {video.cloud && playlistInfo && reintegration !== 'running' ? '📌 Télécharger et garder sur le PC' : reintegration === 'running' ? `Récupération…${recoverPct != null ? ` ${recoverPct} %` : ''}` : '📥 Récupérer maintenant'}
+                    </button>}
                     {reintegration && reintegration !== 'running' && <small className="exported-overlay-error">{reintegration}</small>}
                   </div>
                 )}
@@ -725,7 +719,6 @@ export default function VideoPlayerModal() {
                       <option value="2">2x</option>
                     </select>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Réduire" onClick={toggleMinimize}>🗕</button>
-                    <button className={`yt-btn yt-btn-icon ${video.favorite ? 'active' : ''}`} title="Favori" onClick={toggleFavorite}>♥</button>
                     <button className={`yt-btn yt-btn-icon ${video.archived ? 'active' : ''}`} title={video.archived ? 'Désarchiver' : 'Archiver'} onClick={toggleArchived}>📦</button>
                     <button ref={playlistBtnRef} className="yt-btn yt-btn-icon hide-in-fullscreen" title="Ajouter à une playlist" onClick={() => setShowPlaylistPopover((s) => !s)}>➕</button>
                     {showPlaylistPopover && (
@@ -763,6 +756,7 @@ export default function VideoPlayerModal() {
                       </div>
                     )}
                   </div>
+                  <NoteBadge note={video.note} className="big" />
                   <span className="fs-top-stars" title={`${filledStars} étoile${filledStars > 1 ? 's' : ''}`}>
                     {[1, 2, 3, 4, 5].map((i) => (
                       <span key={i} className={i <= filledStars ? 'filled' : ''}>★</span>
@@ -859,7 +853,7 @@ export default function VideoPlayerModal() {
                   )}
 
                   <div className="player-stat-list">
-                    <div className="player-stat" title="Favori">{video.favorite ? '❤️' : '🤍'}</div>
+                    <NoteBadge note={video.note} className="big" />
                     <div className="player-stat" title="Durée">⏱ {formatDuration(video.durationMs)}</div>
                     <div className="player-stat" title="Vues">👁 {video.viewCount ?? 0}</div>
                   </div>

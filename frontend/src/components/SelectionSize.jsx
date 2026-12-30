@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api/client'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 // Tailles partagées entre les deux affichages de la sélection, relues au plus toutes les 10 s.
 let cache = { at: 0, promise: null }

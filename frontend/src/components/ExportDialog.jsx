@@ -4,7 +4,7 @@ import { queueDelayText, sendToCloudQueue } from '../storageJob'
 import { toast } from '../toast'
 import { requestClipNotificationPermission } from './ClipJobsTray'
 import CloudTarget, { useTarget } from './CloudTarget'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 /**
  * Exporter une ou plusieurs vidéos : choisir le cloud (Drive ou S3), et si elles restent aussi sur le PC.

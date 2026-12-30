@@ -12,7 +12,6 @@ import useVideoFilters from '../hooks/useVideoFilters'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
-import { toast } from '../toast'
 
 export default function LibraryPage() {
   const [videos, setVideos] = useState([])
@@ -74,13 +73,6 @@ export default function LibraryPage() {
       onVideoUpdated: (updated) => setVideos((prev) => prev.map((v) => (v.id === updated.id ? updated : v))),
       onVideoDeleted: (id) => setVideos((prev) => prev.filter((v) => v.id !== id)),
     })
-  }
-
-  const toggleFavorite = async (video) => {
-    await api.get(`/videos/favorite/toggle?id=${video.id}`)
-    if (video.favorite) toast.info('Retirée des favoris', { icon: '♡' })
-    else toast.success('Ajoutée aux favoris', { icon: '♥' })
-    setVideos((prev) => prev.map((v) => (v.id === video.id ? { ...v, favorite: !v.favorite } : v)))
   }
 
   const toggleSelect = (id) => {
@@ -147,7 +139,6 @@ export default function LibraryPage() {
           <VideoGrid
             videos={pageItems}
             onOpen={handleOpen}
-            onToggleFavorite={toggleFavorite}
             extraAction={{
               icon: '➕',
               title: 'Ajouter à la liste de lecture actuelle',

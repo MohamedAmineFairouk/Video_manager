@@ -1,7 +1,6 @@
-import { cloudIcon, cloudName } from '../storageJob'
 import { forwardRef, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { formatDuration, levelToFilledStars, STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../utils'
+import { formatDuration, formatNote, levelToFilledStars, NOTE_HELP, STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../utils'
 import { thumbnailUrl, storyboardUrl } from '../api/client'
 import AddToPlaylistPopover from './AddToPlaylistPopover'
 
@@ -43,11 +42,17 @@ function ArchivedBadge({ archived }) {
   return <span className="archived-badge" title="Vidéo archivée">📦</span>
 }
 
-function ExportedBadge({ exported, cloud, temporary, streamable }) {
-  if (temporary && !exported) return <span className="exported-badge" title="Téléchargée pour une playlist ou une lecture : elle quittera le PC quand la playlist sera supprimée ou le lecteur fermé">⏳ Temporaire</span>
-  if (!exported) return cloud ? <span className="exported-badge" title={`Sur ce PC, avec une copie dans ${streamable ? 'le S3' : 'un Google Drive'}`}>{cloudIcon({ streamable })} {cloudName({ streamable })} + PC</span> : null
-  if (cloud) return <span className="exported-badge" title={streamable ? 'Dans le S3 : ouvre-la, elle est lue directement' : 'Dans un Google Drive : ouvre-la, elle est téléchargée le temps de la regarder'}>{cloudIcon({ streamable })} {cloudName({ streamable })}</span>
-  return <span className="exported-badge" title="Fichier exporté sur un autre disque : réintègre-le depuis la page Stockage">📤 Exportée</span>
+// Où est la vidéo. Rien à dire si elle n'est que sur le PC.
+function PlaceBadge({ video: v }) {
+  if (v.temporary && !v.exported) return <span className="exported-badge" title="Téléchargée pour une playlist ou une lecture : elle quittera le PC quand la playlist sera supprimée ou le lecteur fermé">⏳ Temporaire</span>
+  const away = [v.cloud && (v.streamable ? '📡 S3' : '☁ Drive'), v.ipad && '📱 iPad'].filter(Boolean)
+  if (!away.length) return null
+  const title = !v.exported ? 'Sur ce PC, avec une copie ailleurs' : v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée le temps de la regarder' : 'Seulement sur l’iPad'
+  return <span className="exported-badge" title={title}>{away.join(' + ')}{!v.exported && ' + PC'}</span>
+}
+
+export function NoteBadge({ note, className = '' }) {
+  return <span className={`note-badge ${note >= 8 ? 'top' : note >= 5 ? 'mid' : ''} ${className}`} title={NOTE_HELP}>{formatNote(note)}</span>
 }
 
 function ViewCount({ count }) {
@@ -130,7 +135,7 @@ export function VideoCardMenu({ video, pos, onPlayNext, onAddToQueue, onClose })
 }
 
 const VideoCard = forwardRef(function VideoCard({
-  video, layout = 'grid', onOpen, onToggleFavorite, extraAction,
+  video, layout = 'grid', onOpen, extraAction,
   onPlayNext, onAddToQueue,
   selectable, selected, onToggleSelect,
   draggable, isDragging, isDragOver, onDragStart, onDragOver, onDrop, onDragEnd,
@@ -171,7 +176,7 @@ const VideoCard = forwardRef(function VideoCard({
 
   if (layout === 'list') {
     return (
-      <div ref={ref} className={`video-list-item ${dragStateClass} ${video.exported && !video.streamable ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
+      <div ref={ref} className={`video-list-item ${dragStateClass} ${video.exported && !video.streamable ? `is-exported ${video.cloud ? '' : 'ipad-only'}` : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
         {menuNode}
         {draggable && <DragHandle />}
         {selectable && (
@@ -207,18 +212,11 @@ const VideoCard = forwardRef(function VideoCard({
             <DurationText durationMs={video.durationMs} />
             <ViewCount count={video.viewCount} />
             <ArchivedBadge archived={video.archived} />
-            <ExportedBadge exported={video.exported} cloud={video.cloud} temporary={video.temporary} streamable={video.streamable} />
+            <PlaceBadge video={video} />
           </div>
         </div>
+        <NoteBadge note={video.note} />
         <div className="video-list-actions">
-          {onToggleFavorite && (
-            <div
-              className={`favorite-icon ${video.favorite ? 'favorite-active' : ''}`}
-              style={{ position: 'static' }}
-              onClick={(e) => { e.stopPropagation(); onToggleFavorite(video) }}
-              title="Favori"
-            >♥</div>
-          )}
           {extraAction && (
             <div
               className={`favorite-icon ${pulseExtra ? 'pulse-once' : ''}`}
@@ -233,44 +231,24 @@ const VideoCard = forwardRef(function VideoCard({
     )
   }
 
-  // Sans bouton favori (onToggleFavorite absent, ex. playlist), la case de sélection prend
-  // sa place en haut à gauche et l'action supplémentaire garde le coin haut droit.
-  const selectCheckbox = selectable && (
-    <input
-      type="checkbox"
-      checked={!!selected}
-      onChange={() => onToggleSelect(video)}
-      style={{ position: 'absolute', top: 8, [onToggleFavorite ? 'right' : 'left']: 8, width: 20, height: 20, cursor: 'pointer', zIndex: 10 }}
-    />
-  )
-  const topRightAction = selectable && onToggleFavorite
-    ? { node: selectCheckbox }
-    : extraAction
-      ? { node: (
-          <div
-            className={`favorite-icon ${pulseExtra ? 'pulse-once' : ''}`}
-            style={{ left: 'auto', right: 8 }}
-            onClick={handleExtraAction}
-            onAnimationEnd={() => setPulseExtra(false)}
-            title={extraAction.title}
-          >{extraAction.icon}</div>
-        ) }
-      : null
-
   return (
-    <div ref={ref} className={`video-card ${dragStateClass} ${video.exported && !video.streamable ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
+    <div ref={ref} className={`video-card ${dragStateClass} ${video.exported && !video.streamable ? `is-exported ${video.cloud ? '' : 'ipad-only'}` : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
       {menuNode}
       {draggable && (
         <div className="drag-handle drag-handle-grid" title="Glisser pour réordonner">⠿</div>
       )}
-      {onToggleFavorite ? (
+      {selectable && (
+        <input type="checkbox" className="card-check" checked={!!selected} onChange={() => onToggleSelect(video)} />
+      )}
+      {extraAction && (
         <div
-          className={`favorite-icon ${video.favorite ? 'favorite-active' : ''}`}
-          onClick={(e) => { e.stopPropagation(); onToggleFavorite(video) }}
-          title="Favori"
-        >♥</div>
-      ) : selectCheckbox}
-      {topRightAction?.node}
+          className={`favorite-icon ${pulseExtra ? 'pulse-once' : ''}`}
+          style={{ left: 'auto', right: 8 }}
+          onClick={handleExtraAction}
+          onAnimationEnd={() => setPulseExtra(false)}
+          title={extraAction.title}
+        >{extraAction.icon}</div>
+      )}
       <div
         className="video-thumb-wrap"
         onMouseEnter={() => setHovering(true)}
@@ -288,17 +266,20 @@ const VideoCard = forwardRef(function VideoCard({
       </div>
       <div className="video-overlay">
         {video.exported && video.streamable && <span className="s3-mark" title="Dans le S3 : lue directement, sans téléchargement">📡</span>}
-        <div className="video-title" title={video.title}>{video.title}</div>
+        <div className="video-title-row">
+          <div className="video-title" title={video.title}>{video.title}</div>
+          <NoteBadge note={video.note} />
+        </div>
         <div className="video-meta">
           <CreatorBadges creators={video.creators} />
           <TagsText tags={video.tags} />
           <LevelStars level={video.sourceIndex} />
           <ViewCount count={video.viewCount} />
           <ArchivedBadge archived={video.archived} />
-          <ExportedBadge exported={video.exported} cloud={video.cloud} temporary={video.temporary} streamable={video.streamable} />
+          <PlaceBadge video={video} />
         </div>
       </div>
-      <div className="video-duration" style={topRightAction ? { top: 32 } : undefined}>{formatDuration(video.durationMs)}</div>
+      <div className="video-duration" style={extraAction ? { top: 14, right: 50 } : undefined}>{formatDuration(video.durationMs)}</div>
     </div>
   )
 })

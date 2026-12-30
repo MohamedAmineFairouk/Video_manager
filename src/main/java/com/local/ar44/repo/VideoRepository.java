@@ -13,12 +13,6 @@ import java.util.Optional;
 
 @Repository
 public interface VideoRepository extends JpaRepository<Video, Long> {
-    // List<Video> findByCreatorIgnoreCase(String creator); // supprimé : plus de champ creator
-    // Titre obfusqué en base (voir TitleObfuscationConverter) : plus de recherche SQL sur ce champ,
-    // le filtrage par titre se fait désormais côté Java sur la valeur décodée (cf. VideoController#search).
-    List<Video> findByFavoriteTrue();
-    List<Video> findByFavoriteTrueOrderByFavoriteAtDesc();
-    List<Video> findByArchivedTrue();
     boolean existsByCloudFileIdIsNotNull();
     Optional<Video> findFirstByFileNameAndCloudFileIdIsNotNull(String fileName);
 
@@ -29,13 +23,6 @@ public interface VideoRepository extends JpaRepository<Video, Long> {
     /** { createdAt, exported, exportedAt } de chaque vidéo, sans charger les fiches (courbe des statistiques). */
     @Query("select v.createdAt, v.exported, v.exportedAt from Video v")
     List<Object[]> findProgressRows();
-
-    // Retourne les favoris ordonnés par favoriteOrder asc (nulls last) puis par favoriteAt desc
-    @Query("select v from Video v where v.favorite = true order by v.favoriteOrder asc nulls last, v.favoriteAt desc")
-    List<Video> findFavoritesOrdered();
-
-    // Trouve la video favorite ayant le plus grand favoriteOrder
-    Optional<Video> findTopByFavoriteTrueOrderByFavoriteOrderDesc();
 
     // Requêtes SQL brutes (colonne physique, pas l'attribut converti par JPA) utilisées par
     // TitleObfuscationMigrationRunner pour trouver et réécrire les titres pas encore obfusqués.
@@ -49,6 +36,4 @@ public interface VideoRepository extends JpaRepository<Video, Long> {
     @Query(value = "UPDATE video SET title = :title WHERE id = :id", nativeQuery = true)
     void updateTitleRaw(@Param("id") Long id, @Param("title") String title);
 
-    // @Query supprimé : plus de champ creator
-    // List<String> findDistinctCreators();
 }

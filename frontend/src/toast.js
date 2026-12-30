@@ -1,5 +1,5 @@
 // Petites notifications de confirmation (« toasts »), affichées par <Toaster /> dans un coin de l'écran.
-// Utilisable partout, sans contexte React :  toast.success('Ajouté aux favoris', { icon: '♥' })
+// Utilisable partout, sans contexte React :  toast.success('Playlist créée', { icon: '🎞️' })
 
 let nextId = 1
 const listeners = new Set()

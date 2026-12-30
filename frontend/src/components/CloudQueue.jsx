@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { pauseCloudQueue, removeFromCloudQueue, retryCloudQueue, sendCloudQueueNow, unpauseCloudQueue, useStorageJob, watchStorageJob } from '../storageJob'
 import { toast } from '../toast'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 // Secondes avant le prochain essai, décomptées à partir de la dernière réponse du serveur.
 function useCountdown(ms) {

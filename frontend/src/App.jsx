@@ -11,27 +11,23 @@ import { applyTheme } from './themes'
 
 import LoginPage from './pages/LoginPage'
 import LibraryPage from './pages/LibraryPage'
-import FavoritesPage from './pages/FavoritesPage'
-import RecentlyPage from './pages/RecentlyPage'
 import PlaylistsPage from './pages/PlaylistsPage'
 import PlaylistDetailPage from './pages/PlaylistDetailPage'
 import StatsPage from './pages/StatsPage'
 import StoragePage from './pages/StoragePage'
-import SpacePage from './pages/SpacePage'
-import OrganizePage from './pages/OrganizePage'
 import SettingsPage from './pages/SettingsPage'
 
-function resolvePage(path) {
+// Anciennes pages, réunies avec d'autres : les favoris du navigateur marchent toujours.
+const MOVED = { '/favorites': '/', '/recently': '/', '/space': '/storage', '/organize': '/settings' }
+
+function resolvePage(asked) {
+  const path = MOVED[asked] || asked
   if (path === '/' || path === '') return { Page: LibraryPage, name: 'index' }
-  if (path === '/favorites') return { Page: FavoritesPage, name: 'favorites' }
-  if (path === '/recently') return { Page: RecentlyPage, name: 'recently' }
   if (path === '/playlists') return { Page: PlaylistsPage, name: 'playlists' }
   const playlistMatch = path.match(/^\/playlists\/(\d+)$/)
   if (playlistMatch) return { Page: PlaylistDetailPage, name: 'playlist-detail', props: { playlistId: playlistMatch[1] } }
   if (path === '/stats') return { Page: StatsPage, name: 'stats' }
   if (path === '/storage') return { Page: StoragePage, name: 'storage' }
-  if (path === '/space') return { Page: SpacePage, name: 'space' }
-  if (path === '/organize') return { Page: OrganizePage, name: 'organize' }
   if (path === '/settings') return { Page: SettingsPage, name: 'settings' }
   return null
 }

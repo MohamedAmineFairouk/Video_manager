@@ -3,9 +3,7 @@ import { useAuth } from '../context/AuthContext'
 
 export const PAGES = [
   { to: '/stats', icon: '📊', title: 'Statistiques' },
-  { to: '/storage', icon: '💾', title: 'Stockage et cloud' },
-  { to: '/space', icon: '🧹', title: 'Libérer le PC' },
-  { to: '/organize', icon: '🏷️', title: 'Créateurs et tags' },
+  { to: '/storage', icon: '💾', title: 'Rangement' },
   { to: '/settings', icon: '⚙️', title: 'Réglages' },
 ]
 

@@ -564,8 +564,6 @@ public class VideoClipService {
         v.setTags(new HashSet<>(source.getTags()));
         v.setSourceIndex(source.getSourceIndex());
         v.setComment(source.getComment());
-        v.setFavorite(Boolean.TRUE.equals(source.getFavorite()));
-        v.setFavoriteAt(Boolean.TRUE.equals(source.getFavorite()) ? LocalDateTime.now() : null);
         v.setArchived(false);
         v.setLastWatchedAt(source.getLastWatchedAt());
         v.setCreatedAt(LocalDateTime.now());
@@ -815,11 +813,11 @@ public class VideoClipService {
 
     private boolean generateStoryboard(Path video, Path out, long durationMs) {
         if (durationMs <= 0) return false;
-        double fps = StoryboardService.FRAME_COUNT / (durationMs / 1000.0);
+        double fps = Storyboard.FRAME_COUNT / (durationMs / 1000.0);
         return runQuietly(List.of("ffmpeg", "-y", "-i", video.toString(),
                 "-vf", String.format(Locale.ROOT, "fps=%f,scale=%d:%d,tile=%dx%d", fps,
-                        StoryboardService.TILE_WIDTH, StoryboardService.TILE_HEIGHT,
-                        StoryboardService.COLS, StoryboardService.ROWS),
+                        Storyboard.TILE_WIDTH, Storyboard.TILE_HEIGHT,
+                        Storyboard.COLS, Storyboard.ROWS),
                 "-frames:v", "1", "-update", "1", "-q:v", "4", out.toString()), out);
     }
 

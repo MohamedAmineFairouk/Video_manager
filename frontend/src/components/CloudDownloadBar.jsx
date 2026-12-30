@@ -4,7 +4,7 @@ import { downloadForPlaylist, isOnlyInCloud, keepOnPc, useStorageJob } from '../
 import { toast } from '../toast'
 import DownloadTime from './DownloadTime'
 import { formatSpeed } from './CloudQueue'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 /**
  * Bandeau « N vidéos de cette playlist sont dans le cloud » : les télécharger toutes d'un coup. Elles quittent

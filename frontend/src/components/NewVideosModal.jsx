@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { api } from '../api/client'
 import { formatDuration } from '../utils'
 import { toast } from '../toast'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 import { requestClipNotificationPermission } from './ClipJobsTray'
 import { isRunning, startNewVideosImport, useNewVideosJob } from '../newVideosJob'
 

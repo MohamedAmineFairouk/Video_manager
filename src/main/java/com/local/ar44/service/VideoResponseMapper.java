@@ -5,25 +5,38 @@ import com.local.ar44.dto.Tag;
 import com.local.ar44.dto.Video;
 import com.local.ar44.dto.VideoResponse;
 import com.local.ar44.repo.TempDownloadRepository;
-import com.local.ar44.repo.VideoWatchLogRepository;
 import org.springframework.stereotype.Component;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Component
 public class VideoResponseMapper {
 
-    private final VideoWatchLogRepository videoWatchLogRepository;
+    private final NoteService notes;
     private final TempDownloadRepository tempDownloads;
 
-    public VideoResponseMapper(VideoWatchLogRepository videoWatchLogRepository, TempDownloadRepository tempDownloads) {
+    public VideoResponseMapper(NoteService notes, TempDownloadRepository tempDownloads) {
         this.tempDownloads = tempDownloads;
-        this.videoWatchLogRepository = videoWatchLogRepository;
+        this.notes = notes;
     }
 
     public VideoResponse toResponse(Video video) {
+        return toResponses(List.of(video)).get(0);
+    }
+
+    /** Les vues et les téléchargements temporaires sont lus une seule fois pour toute la liste. */
+    public List<VideoResponse> toResponses(Collection<Video> videos) {
+        NoteService.Views views = notes.views();
+        Set<Long> temporary = new HashSet<>(tempDownloads.heldVideoIds());
+        return videos.stream().map(v -> toResponse(v, views, temporary)).toList();
+    }
+
+    private VideoResponse toResponse(Video video, NoteService.Views views, Set<Long> temporary) {
         String fileName = video.getFileName();
         if (fileName == null || fileName.isEmpty()) {
             fileName = video.getTitle();
@@ -48,18 +61,18 @@ public class VideoResponseMapper {
                                 .sorted()
                                 .toList()
         );
-        response.setFavorite(video.getFavorite());
         response.setSourceIndex(video.getSourceIndex());
         response.setUrl("/api/videos/file?fileName=" + URLEncoder.encode(fileName, StandardCharsets.UTF_8));
-        response.setFavoriteOrder(video.getFavoriteOrder());
         response.setArchived(video.getArchived());
-        response.setViewCount(videoWatchLogRepository.countByVideoId(video.getId()));
+        response.setViewCount(views.of(video));
+        response.setNote(views.note(video));
+        response.setIpad(video.isOnIpad());
         response.setComment(video.getComment());
         response.setExported(Boolean.TRUE.equals(video.getExported()));
         response.setCloud(video.isInCloud());
         response.setStreamable(video.isInCloud() && CloudAccounts.isS3(video.cloudSlot()));
         response.setTemporary(video.isInCloud() && !Boolean.TRUE.equals(video.getExported())
-                && tempDownloads.existsByVideoIdAndReleasedFalse(video.getId()));
+                && temporary.contains(video.getId()));
         response.setLastWatchedAt(video.getLastWatchedAt());
         return response;
     }

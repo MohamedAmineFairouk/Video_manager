@@ -97,7 +97,7 @@
 .fp-section-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: rgb(var(--c-muted)); }
 
 /* Tri */
-.fp-sorts { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 5px; }
+.fp-sorts { display: grid; grid-template-columns: repeat(min(var(--cols), 6), minmax(0, 1fr)); gap: 5px; }
 .fp-sort {
     position: relative;
     height: 36px;
@@ -133,8 +133,7 @@
 /* Créateurs */
 
 /* Emplacement : cloud / PC */
-.fp-places { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
-.fp-place.cloud + .fp-place.pc { margin-left: 5px; } /* deux groupes qui se combinent */
+.fp-places { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .fp-place {
     display: flex; flex-direction: column; align-items: center; gap: 2px;
     min-width: 0;
@@ -161,7 +160,7 @@
 /* Poids de la sélection (barre d'actions et accordéon) */
 .selection-size { margin-left: 7px; font-size: 11px; font-weight: 600; opacity: 0.7; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-/* Favoris / archivées */
+/* Archivées */
 .fp-toggles { display: flex; gap: 6px; }
 .fp-toggle {
     flex: 1;
@@ -187,12 +186,6 @@
 .fp-toggle-label { font-size: 11px; font-weight: 700; }
 .fp-toggle-state { font-size: 10px; color: rgb(var(--c-muted)); animation: ui-fade 0.3s ease; }
 .fp-toggle.active .fp-toggle-state { color: rgb(var(--c-a-pale)); }
-.fp-toggle.favorite.active {
-    border-color: #f43f5e;
-    background: linear-gradient(160deg, rgba(244, 63, 94, 0.35), rgba(244, 63, 94, 0.08));
-    box-shadow: 0 4px 14px rgba(244, 63, 94, 0.3);
-}
-.fp-toggle.favorite.active .fp-toggle-icon { color: #fb7185; animation: fp-beat 0.45s ease; }
 @keyframes fp-beat { 40% { transform: scale(1.4); } 70% { transform: scale(0.9); } }
 
 /* Tags */

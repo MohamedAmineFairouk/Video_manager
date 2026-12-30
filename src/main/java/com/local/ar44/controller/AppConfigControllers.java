@@ -15,21 +15,6 @@ public class AppConfigControllers {
         this.service = service;
     }
 
-    // 🔹 GET → récupérer le host
-    @GetMapping("/host")
-    public ResponseEntity<String> getHost() {
-        String host = service.getHost();
-        return ResponseEntity.ok(host != null ? host : "non défini");
-    }
-
-    // 🔹 POST → modifier le host
-    @GetMapping("/host/set")
-    public ResponseEntity<String> setHost(@RequestParam String host, HttpSession session) {
-        service.setHost(host);
-        session.setAttribute("mediaHost", host);
-        return ResponseEntity.ok("Host mis à jour : " + host);
-    }
-
     // 🔹 POST → login (code PIN)
     @PostMapping("/login")
     public ResponseEntity<String> login(@RequestParam String pin, HttpSession session) {

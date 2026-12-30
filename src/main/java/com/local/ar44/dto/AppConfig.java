@@ -15,8 +15,6 @@ public class AppConfig {
 
     private String mediaHost;
     private String pin;
-    private String exportDir; // dossier sur l'autre disque où partent les vidéos exportées
-    private String returnDir; // dossier où l'on dépose les vidéos à réintégrer
     // Envois vers le cloud (voir CloudQueueService) ; null = valeur par défaut
     private String cloudMode; // now | window | manual
     private String cloudFrom; // plage horaire, HH:mm
@@ -25,5 +23,8 @@ public class AppConfig {
     private Long cloudLimit; // octets par seconde
     private Boolean cloudKeepAwake; // garder le PC éveillé en attendant la plage
     private Integer cloudTarget; // compte cloud de destination
+    // Répartition d'après la note (voir PlacementService), en Go ; null = valeur par défaut
+    private Integer placePcGb;
+    private Integer placeIpadGb;
     private String theme; // thème de couleurs de l'interface (null = thème par défaut)
 }

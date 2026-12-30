@@ -1777,3 +1777,20 @@ button, input, select {
 .organize-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; align-items: start; }
 .organize-grid .creator-manage-list { max-width: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 .organize-grid .muted-note { white-space: normal; }
+.video-card.ipad-only::after { content: '📱'; }
+
+/* Note sur 10 : la même pastille partout */
+.note-badge {
+    display: inline-block; flex-shrink: 0;
+    min-width: 30px; padding: 2px 6px;
+    border-radius: 8px;
+    font-size: 12px; font-weight: 800; line-height: 1.35; text-align: center;
+    font-variant-numeric: tabular-nums;
+    color: #fff; background: rgba(82, 82, 91, 0.92);
+}
+.note-badge.mid { color: #1c1917; background: #fcd34d; }
+.note-badge.top { color: #052e16; background: #4ade80; }
+.note-badge.big { font-size: 15px; padding: 3px 9px; }
+.video-title-row { display: flex; align-items: center; gap: 8px; }
+.video-title-row .video-title { flex: 1; min-width: 0; }
+.card-check { position: absolute; top: 8px; left: 8px; width: 20px; height: 20px; z-index: 10; cursor: pointer; }

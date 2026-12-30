@@ -4,7 +4,7 @@ import { api, thumbnailUrl, storyboardUrl } from '../../api/client'
 import { formatDuration, levelToFilledStars, STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../../utils'
 import { formatTime, parseTime } from './time'
 import { previewUrl } from '../NewVideosModal'
-import { formatBytes } from '../StorageSection'
+import { formatBytes } from '../../utils'
 
 const MIN_RANGE = 0.5
 const MAX_RESULTS = 80

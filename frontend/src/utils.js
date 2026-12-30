@@ -24,7 +24,7 @@ export function levelToFilledStars(level) {
   return 6 - normalized
 }
 
-// Must match StoryboardService constants on the backend.
+// Must match Storyboard.java on the backend.
 export const STORYBOARD_COLS = 5
 export const STORYBOARD_ROWS = 4
 export const STORYBOARD_FRAME_COUNT = STORYBOARD_COLS * STORYBOARD_ROWS
@@ -35,3 +35,17 @@ export function storyboardFrameIndex(ratio) {
   const clamped = Math.max(0, Math.min(0.999, ratio))
   return Math.floor(clamped * STORYBOARD_FRAME_COUNT)
 }
+
+export function formatBytes(bytes) {
+  const b = Number(bytes) || 0
+  if (b >= 1024 ** 4) return `${(b / 1024 ** 4).toFixed(2).replace('.', ',')} To`
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1).replace('.', ',')} Go`
+  if (b >= 1024 ** 2) return `${Math.round(b / 1024 ** 2)} Mo`
+  if (b >= 1024) return `${Math.round(b / 1024)} Ko`
+  return `${b} o`
+}
+
+/** Note sur 10, calculée par le serveur : étoiles + vues récentes. */
+export const formatNote = (note) => (note ?? 0).toFixed(1).replace('.', ',')
+
+export const NOTE_HELP = 'Note sur 10 : 1 point par étoile, plus jusqu’à 5 points selon les vues. Une vue compte moitié moins tous les 2 mois.'

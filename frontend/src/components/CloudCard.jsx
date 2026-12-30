@@ -8,7 +8,7 @@ import { Ring } from './Dash'
 import FreeTier from './FreeTier'
 import PinInput from './PinInput'
 import S3Form from './S3Form'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 function Step({ n, done, active, title, children }) {
   return (

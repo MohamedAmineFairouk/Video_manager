@@ -63,9 +63,7 @@ public class PlaylistService {
         Playlist playlist = playlistRepository.findById(id).orElseThrow();
         List<PlaylistItem> items = playlistItemRepository.findByPlaylistIdOrderByPositionAsc(id);
         PlaylistResponse response = toSummary(playlist, items);
-        response.setVideos(items.stream()
-                .map(item -> videoResponseMapper.toResponse(item.getVideo()))
-                .toList());
+        response.setVideos(videoResponseMapper.toResponses(items.stream().map(PlaylistItem::getVideo).toList()));
         return response;
     }
 

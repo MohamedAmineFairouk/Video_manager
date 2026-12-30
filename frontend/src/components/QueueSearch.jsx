@@ -3,6 +3,7 @@ import { api, thumbnailUrl } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
+import { NoteBadge } from './VideoCard'
 
 const MAX_RESULTS = 60
 const MAX_TAGS = 10
@@ -96,9 +97,10 @@ export default function QueueSearch({ onClose }) {
               <div className="up-next-details">
                 <div className="up-next-video-title">{v.title || v.fileName || 'Vidéo sans titre'}</div>
                 <div className="up-next-meta up-next-stats">
+                  <NoteBadge note={v.note} />
                   <span className="up-next-stars">{'★'.repeat(levelToFilledStars(v.sourceIndex))}</span>
                   {v.archived && <span title="Archivée">📦</span>}
-                  {v.exported && <span className="exported-badge" title={v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée dès que tu l’ajoutes' : 'Fichier exporté sur un autre disque : à réintégrer pour la lire'}>{v.streamable ? '📡 S3' : v.cloud ? '☁ Drive' : '📤 Exportée'}</span>}
+                  {v.exported && <span className="exported-badge" title={v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée dès que tu l’ajoutes' : 'Seulement sur l’iPad'}>{v.streamable ? '📡 S3' : v.cloud ? '☁ Drive' : '📱 iPad'}</span>}
                   {aheadIds.has(v.id) && <span className="queue-search-in">✓ Dans la liste</span>}
                 </div>
                 {v.tags?.length > 0 && (

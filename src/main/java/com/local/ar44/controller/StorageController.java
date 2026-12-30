@@ -7,7 +7,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.Map;
 
-/** Espace disque : statistiques, export vers un autre disque, réintégration. */
+/** Espace disque et retour des vidéos sur le PC. */
 @RestController
 @RequestMapping("/api/storage")
 public class StorageController {
@@ -28,39 +28,10 @@ public class StorageController {
         return storageService.sizes();
     }
 
-    @GetMapping("/exported")
-    public List<Map<String, Object>> exported() {
-        return storageService.exportedList();
-    }
-
-    @GetMapping("/settings")
-    public Map<String, Object> settings() {
-        return storageService.settings();
-    }
-
-    @PostMapping("/settings")
-    public ResponseEntity<?> saveSettings(@RequestBody Map<String, String> body) {
-        try {
-            return ResponseEntity.ok(storageService.saveSettings(body.get("exportDir"), body.get("returnDir")));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
-        }
-    }
-
-    @PostMapping("/export")
-    public ResponseEntity<?> export(@RequestBody Map<String, List<Long>> body) {
-        try {
-            return ResponseEntity.ok(storageService.startExport(body.getOrDefault("ids", List.of())).toMap());
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return ResponseEntity.badRequest().body(e.getMessage());
-        }
-    }
-
     @PostMapping("/reintegrate")
-    public ResponseEntity<?> reintegrate(@RequestBody(required = false) Map<String, List<Long>> body) {
+    public ResponseEntity<?> reintegrate(@RequestBody Map<String, List<Long>> body) {
         try {
-            List<Long> ids = body == null ? List.of() : body.getOrDefault("ids", List.of());
-            return ResponseEntity.ok(storageService.startReintegrate(ids).toMap());
+            return ResponseEntity.ok(storageService.startReintegrate(body.getOrDefault("ids", List.of())).toMap());
         } catch (IllegalArgumentException | IllegalStateException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }

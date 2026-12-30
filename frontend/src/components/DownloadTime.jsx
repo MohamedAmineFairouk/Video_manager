@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { downloadTime, durationText } from '../storageJob'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 /** Temps qu'il faut pour amener ces vidéos sur le PC, d'après la vitesse habituelle ; pendant le téléchargement, ce qu'il en reste. */
 export default function DownloadTime({ ids, job, speed }) {

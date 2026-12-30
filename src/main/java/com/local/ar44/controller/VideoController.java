@@ -1,12 +1,10 @@
 package com.local.ar44.controller;
 
-import com.local.ar44.dto.AppConfig;
 import com.local.ar44.dto.UpdateVideoRequest;
 import com.local.ar44.dto.Creator;
 import com.local.ar44.dto.Tag;
 import com.local.ar44.dto.Video;
 import com.local.ar44.dto.VideoResponse;
-import com.local.ar44.repo.AppConfigRepository;
 import com.local.ar44.repo.PlaylistItemRepository;
 import com.local.ar44.repo.TagRepository;
 import com.local.ar44.repo.VideoAnchorRepository;
@@ -22,14 +20,12 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/videos")
@@ -39,16 +35,12 @@ public class VideoController {
     private static final Logger log = LoggerFactory.getLogger(VideoController.class);
 
     private final VideoRepository videoRepository;
-    private final AppConfigRepository appConfigRepository;
     private final TagRepository tagRepository;
     private final com.local.ar44.service.CreatorService creatorService;
     private final StatsService statsService;
     private final ThumbnailStorageService thumbnailStorageService;
     private final VideoResponseMapper videoResponseMapper;
-    private final com.local.ar44.service.VideoImportService videoImportService;
-    private final com.local.ar44.service.StoryboardService storyboardService;
     private final com.local.ar44.service.FileObfuscationService fileObfuscationService;
-    private final com.local.ar44.service.ObfuscationMigrationService obfuscationMigrationService;
     private final VideoAnchorRepository videoAnchorRepository;
     private final PlaylistItemRepository playlistItemRepository;
     private final VideoWatchLogRepository videoWatchLogRepository;
@@ -57,16 +49,12 @@ public class VideoController {
     private final com.local.ar44.repo.TempDownloadRepository tempDownloads;
 
     public VideoController(VideoRepository videoRepository,
-                           AppConfigRepository appConfigRepository,
                            TagRepository tagRepository,
                            StatsService statsService,
                            ThumbnailStorageService thumbnailStorageService,
                            com.local.ar44.service.CreatorService creatorService,
                            VideoResponseMapper videoResponseMapper,
-                           com.local.ar44.service.VideoImportService videoImportService,
-                           com.local.ar44.service.StoryboardService storyboardService,
                            com.local.ar44.service.FileObfuscationService fileObfuscationService,
-                           com.local.ar44.service.ObfuscationMigrationService obfuscationMigrationService,
                            VideoAnchorRepository videoAnchorRepository,
                            PlaylistItemRepository playlistItemRepository,
                            VideoWatchLogRepository videoWatchLogRepository,
@@ -74,16 +62,12 @@ public class VideoController {
                            com.local.ar44.service.CloudStreamService cloudStream,
                            com.local.ar44.repo.TempDownloadRepository tempDownloads) {
         this.videoRepository = videoRepository;
-        this.appConfigRepository = appConfigRepository;
         this.tagRepository = tagRepository;
         this.statsService = statsService;
         this.thumbnailStorageService = thumbnailStorageService;
         this.creatorService = creatorService;
         this.videoResponseMapper = videoResponseMapper;
-        this.videoImportService = videoImportService;
-        this.storyboardService = storyboardService;
         this.fileObfuscationService = fileObfuscationService;
-        this.obfuscationMigrationService = obfuscationMigrationService;
         this.videoAnchorRepository = videoAnchorRepository;
         this.playlistItemRepository = playlistItemRepository;
         this.videoWatchLogRepository = videoWatchLogRepository;
@@ -106,24 +90,6 @@ public class VideoController {
             if (trimmed.isEmpty()) continue;
             video.getTags().add(findOrCreateTag(trimmed));
         }
-    }
-
-    // ========================
-    // 🔹 HOST MANAGEMENT
-    // ========================
-    private String resolveHost(HttpSession session) {
-        String host = (String) session.getAttribute("mediaHost");
-
-        if (host == null || host.isEmpty()) {
-            host = appConfigRepository.findAll()
-                    .stream()
-                    .findFirst()
-                    .map(AppConfig::getMediaHost)
-                    .orElse("192.168.1.30");
-
-            session.setAttribute("mediaHost", host);
-        }
-        return host;
     }
 
     private static final java.util.concurrent.atomic.AtomicLong STREAM_REQUEST_SEQ = new java.util.concurrent.atomic.AtomicLong();
@@ -224,33 +190,8 @@ public class VideoController {
     // 🎬 GET ALL VIDEOS
     // ========================
     @GetMapping
-    public List<VideoResponse> getVideos(HttpSession session) {
-        resolveHost(session);
-        return videoRepository.findAll()
-                .stream()
-                .map(videoResponseMapper::toResponse)
-                .toList();
-    }
-
-    // ========================
-    // 🕒 RECENTLY WATCHED
-    // ========================
-    @GetMapping("/recently-watched")
-    public List<VideoResponse> getRecentlyWatched(HttpSession session) {
-        resolveHost(session);
-        return videoRepository.findAll()
-                .stream()
-                .filter(video -> video.getLastWatchedAt() != null)
-                .sorted(Comparator.comparing(Video::getLastWatchedAt).reversed())
-                .limit(20)
-                .map(videoResponseMapper::toResponse)
-                .toList();
-    }
-
-    @GetMapping("/by-creator")
-    public List<VideoResponse> getByCreator(@RequestParam String creator, HttpSession session) {
-        // TODO: Adapter la recherche par creator (ManyToMany)
-        return List.of();
+    public List<VideoResponse> getVideos() {
+        return videoResponseMapper.toResponses(videoRepository.findAll());
     }
 
     // ========================
@@ -261,15 +202,14 @@ public class VideoController {
     // hasard dans ce sous-ensemble déjà trié, pour garder un effet "découverte" tout en
     // respectant ces critères.
     @GetMapping("/discover")
-    public List<VideoResponse> discover(@RequestParam(defaultValue = "18") int limit, HttpSession session) {
-        resolveHost(session);
+    public List<VideoResponse> discover(@RequestParam(defaultValue = "18") int limit) {
         Set<Long> inPlaylist = new HashSet<>(playlistItemRepository.findDistinctVideoIds());
 
-        List<VideoResponse> ranked = videoRepository.findAll().stream()
-                .filter(v -> !Boolean.TRUE.equals(v.getArchived()))
-                .filter(v -> !inPlaylist.contains(v.getId()))
-                .filter(v -> v.getSourceIndex() != null && v.getSourceIndex() >= 1 && v.getSourceIndex() <= 3)
-                .map(videoResponseMapper::toResponse)
+        List<VideoResponse> ranked = videoResponseMapper.toResponses(videoRepository.findAll().stream()
+                        .filter(v -> !Boolean.TRUE.equals(v.getArchived()))
+                        .filter(v -> !inPlaylist.contains(v.getId()))
+                        .filter(v -> v.getSourceIndex() != null && v.getSourceIndex() >= 1 && v.getSourceIndex() <= 3)
+                        .toList()).stream()
                 .sorted(Comparator.comparing(VideoResponse::getSourceIndex)
                         .thenComparing(VideoResponse::getViewCount))
                 .toList();
@@ -278,19 +218,6 @@ public class VideoController {
         List<VideoResponse> pool = new ArrayList<>(ranked.subList(0, poolSize));
         Collections.shuffle(pool);
         return pool.stream().limit(limit).toList();
-    }
-
-    @GetMapping("/search")
-    public List<VideoResponse> search(@RequestParam String q, HttpSession session) {
-        resolveHost(session);
-        String needle = q.toLowerCase();
-        // Le titre est obfusqué en base (TitleObfuscationConverter) : impossible de faire un
-        // LIKE SQL dessus, on filtre donc en mémoire sur la valeur décodée par l'entité.
-        return videoRepository.findAll()
-                .stream()
-                .filter(v -> v.getTitle() != null && v.getTitle().toLowerCase().contains(needle))
-                .map(videoResponseMapper::toResponse)
-                .toList();
     }
 
     // ========================
@@ -374,67 +301,9 @@ public class VideoController {
         return ResponseEntity.ok().build();
     }
 
-    @Transactional
-    @PostMapping("/tags/clear-assignments")
-    public ResponseEntity<Map<String, Object>> clearTagAssignments() {
-        List<Video> affected = videoRepository.findAll().stream()
-                .filter(v -> v.getTags() != null && !v.getTags().isEmpty())
-                .toList();
-        for (Video v : affected) {
-            v.getTags().clear();
-        }
-        videoRepository.saveAll(affected);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("videosUpdated", affected.size());
-        return ResponseEntity.ok(result);
-    }
-
-    // ========================
-    // ➕ CREATE VIDEO
-    // ========================
-    @GetMapping("/create")
-    public Video createVideo(
-            @RequestParam String fileName,
-            @RequestParam(required = false) String title,
-            @RequestParam(required = false) String creator,
-            @RequestParam(required = false) Long duration
-    ) {
-        Video v = new Video();
-        v.setFileName(fileName);
-        v.setTitle(title != null ? title : fileName);
-        v.setDurationMs(duration);
-
-        return videoRepository.save(v);
-    }
-
-    // ========================
-    // ✏️ UPDATE VIDEO
-    // ========================
-    @GetMapping("/update")
-    public VideoResponse updateVideo(
-            @RequestParam Long id,
-            @RequestParam(required = false) String title,
-            @RequestParam(required = false) String creator,
-            @RequestParam(required = false) Integer sourceIndex,
-            HttpSession session
-    ) {
-        Video v = videoRepository.findById(id).orElseThrow();
-
-        if (title != null) v.setTitle(title);
-        if (sourceIndex != null) {
-            int requested = Math.max(0, Math.min(5, sourceIndex));
-            v.setSourceIndex(requested);
-        }
-
-        Video saved = videoRepository.save(v);
-        resolveHost(session);
-        return videoResponseMapper.toResponse(saved);
-    }
-
     // New RESTful update using JSON body
     @PutMapping("/{id}")
-    public VideoResponse updateVideoPut(@PathVariable Long id, @RequestBody UpdateVideoRequest req, HttpSession session) {
+    public VideoResponse updateVideoPut(@PathVariable Long id, @RequestBody UpdateVideoRequest req) {
         Video v = videoRepository.findById(id).orElseThrow();
 
         if (req.getTitle() != null) v.setTitle(req.getTitle());
@@ -464,7 +333,6 @@ public class VideoController {
         if (req.getComment() != null) v.setComment(req.getComment());
 
         Video saved = videoRepository.save(v);
-        resolveHost(session);
         return videoResponseMapper.toResponse(saved);
     }
 
@@ -571,50 +439,6 @@ public class VideoController {
         return "Vidéo supprimée : " + id;
     }
 
-    @GetMapping("/source-index/increase")
-    public String increaseSourceIndex(@RequestParam Long id) {
-        Video v = videoRepository.findById(id).orElseThrow();
-
-        Integer current = v.getSourceIndex();
-        if (current == null) current = 0;
-        if (current < 5) {
-            v.setSourceIndex(current + 1);
-            videoRepository.save(v);
-        }
-        return "SourceIndex augmenté";
-    }
-
-    @GetMapping("/source-index/set")
-    public String setSourceIndex(@RequestParam Long id, @RequestParam Integer sourceIndex) {
-        Video v = videoRepository.findById(id).orElseThrow();
-
-        if (sourceIndex == null) {
-            throw new IllegalArgumentException("sourceIndex is required");
-        }
-
-        int requested = Math.max(0, Math.min(5, sourceIndex));
-        v.setSourceIndex(requested);
-        videoRepository.save(v);
-
-        return "SourceIndex réglé";
-    }
-
-    @GetMapping("/source-index/decrease")
-    public String decreaseSourceIndex(@RequestParam Long id) {
-        Video v = videoRepository.findById(id).orElseThrow();
-
-        Integer current = v.getSourceIndex();
-        if (current == null) current = 0;
-
-        if (current > 0) {
-            v.setSourceIndex(current - 1);
-        }
-
-        videoRepository.save(v);
-        return "SourceIndex diminué";
-    }
-
-
     @GetMapping("/thumbnail")
     public ResponseEntity<byte[]> getThumbnail(@RequestParam Long id) throws java.io.IOException {
         Video video = videoRepository.findById(id)
@@ -649,33 +473,6 @@ public class VideoController {
                 .body(bytes);
     }
 
-    @PostMapping("/storyboards/generate")
-    public ResponseEntity<Map<String, Object>> generateStoryboards() {
-        return ResponseEntity.ok(storyboardService.generateAll());
-    }
-
-    @GetMapping("/favorite/toggle")
-    public String toggleFavorite(@RequestParam Long id) {
-        Video v = videoRepository.findById(id).orElseThrow();
-
-        boolean nowFav = v.getFavorite() == null || !v.getFavorite();
-        v.setFavorite(nowFav);
-        if (nowFav) {
-            v.setFavoriteAt(LocalDateTime.now());
-            // assign an order at the end
-            Optional<Video> top = videoRepository.findTopByFavoriteTrueOrderByFavoriteOrderDesc();
-            int nextOrder = top.map(tv -> tv.getFavoriteOrder() == null ? 1 : tv.getFavoriteOrder() + 1).orElse(1);
-            v.setFavoriteOrder(nextOrder);
-        } else {
-            v.setFavoriteAt(null);
-            v.setFavoriteOrder(null);
-        }
-
-        videoRepository.save(v);
-
-        return "OK";
-    }
-
     @GetMapping("/archive/toggle")
     public String toggleArchived(@RequestParam Long id) {
         Video v = videoRepository.findById(id).orElseThrow();
@@ -706,21 +503,6 @@ public class VideoController {
         return ResponseEntity.ok(result);
     }
 
-    @Transactional
-    @PostMapping("/archive/unarchive-all")
-    public ResponseEntity<Map<String, Object>> unarchiveAll() {
-        List<Video> archived = videoRepository.findByArchivedTrue();
-        for (Video v : archived) {
-            v.setArchived(false);
-            v.setArchivedAt(null);
-        }
-        videoRepository.saveAll(archived);
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("videosUpdated", archived.size());
-        return ResponseEntity.ok(result);
-    }
-
     @PostMapping("/{id}/watched")
     public ResponseEntity<Void> markWatched(@PathVariable Long id) {
         Video video = videoRepository.findById(id)
@@ -737,122 +519,5 @@ public class VideoController {
                                                 HttpSession session) {
         statsService.logWatchSession(id, page, (String) session.getAttribute("username"), watchedSeconds);
         return ResponseEntity.ok().build();
-    }
-
-    @GetMapping("/favorites")
-    public List<VideoResponse> getFavorites(HttpSession session) {
-        resolveHost(session);
-        return videoRepository.findFavoritesOrdered()
-                .stream()
-                .map(videoResponseMapper::toResponse)
-                .toList();
-    }
-
-    @PostMapping("/favorites/reorder")
-    public String reorderFavorites(@RequestBody List<Long> orderedIds) {
-        if (orderedIds == null) {
-            throw new IllegalArgumentException("orderedIds is required");
-        }
-
-        List<Video> currentFavs = videoRepository.findByFavoriteTrue();
-        Set<Long> currentFavIds = currentFavs.stream().map(Video::getId).collect(Collectors.toSet());
-
-        List<Video> toSave = new ArrayList<>();
-
-        int order = 1;
-        for (Long id : orderedIds) {
-            Video v = videoRepository.findById(id).orElseThrow();
-            v.setFavorite(true);
-            v.setFavoriteAt(LocalDateTime.now());
-            v.setFavoriteOrder(order++);
-            toSave.add(v);
-            currentFavIds.remove(id);
-        }
-
-        // any remaining currently-favorited videos that were not in the new order -> unfavorite
-        for (Long remainingId : currentFavIds) {
-            Video v = videoRepository.findById(remainingId).orElseThrow();
-            v.setFavorite(false);
-            v.setFavoriteAt(null);
-            v.setFavoriteOrder(null);
-            toSave.add(v);
-        }
-
-        videoRepository.saveAll(toSave);
-
-        return "Favorites reordered";
-    }
-
-    @PostMapping("/import-from-disk")
-    public ResponseEntity<Map<String, Object>> importFromDisk() {
-        return ResponseEntity.ok(videoImportService.importFromDisk());
-    }
-
-    @PostMapping("/migrate-obfuscation")
-    public ResponseEntity<Map<String, Object>> migrateObfuscation() {
-        return ResponseEntity.ok(obfuscationMigrationService.migrateExisting());
-    }
-
-    @PostMapping("/upload")
-    public ResponseEntity<String> uploadVideo(
-            @RequestParam String title,
-            @RequestParam String fileName,
-            @RequestParam String creators,
-            @RequestParam(required = false) Integer sourceIndex,
-            @RequestParam("thumbnail") MultipartFile thumbnailFile,
-            @RequestParam(value = "videoFile", required = false) MultipartFile videoFile
-    ) {
-        try {
-            // Les fichiers sont brouillés sur disque : on renomme vers l'extension interne.
-            String baseName = fileName.contains(".") ? fileName.substring(0, fileName.lastIndexOf('.')) : fileName;
-            String storedFileName = baseName + "." + com.local.ar44.service.FileObfuscationService.VIDEO_EXTENSION;
-
-            // Création de l'entité Video
-            Video video = new Video();
-            video.setTitle(title);
-            video.setFileName(storedFileName);
-            if (sourceIndex != null) video.setSourceIndex(sourceIndex);
-            video.setCreatedAt(LocalDateTime.now());
-            // Créateurs (optionnel)
-            if (creators != null && !creators.isBlank()) {
-                List<String> creatorNames = Arrays.stream(creators.split(","))
-                        .map(String::trim).filter(s -> !s.isEmpty()).toList();
-                if (!creatorNames.isEmpty()) {
-                    Set<com.local.ar44.dto.Creator> creatorSet = new HashSet<>();
-                    for (String name : creatorNames) {
-                        creatorSet.add(creatorService.findOrCreateByName(name));
-                    }
-                    video.setCreators(creatorSet);
-                }
-            }
-            // Sauvegarde de la vidéo en base (pour avoir l'ID)
-            video = videoRepository.save(video);
-            // Enregistrement du thumbnail (obligatoire)
-            if (thumbnailFile == null || thumbnailFile.isEmpty()) {
-                return ResponseEntity.badRequest().body("Thumbnail obligatoire");
-            }
-            Path thumbPath = thumbnailStorageService.getThumbPath(storedFileName);
-            Files.createDirectories(thumbPath.getParent());
-            Files.write(thumbPath, fileObfuscationService.transform(thumbnailFile.getBytes()));
-            // Enregistrement du fichier vidéo (optionnel)
-            if (videoFile != null && !videoFile.isEmpty()) {
-                Path videoPath = Paths.get(videosDir, storedFileName).toAbsolutePath();
-                Files.createDirectories(videoPath.getParent());
-                try (var in = videoFile.getInputStream(); var out = Files.newOutputStream(videoPath)) {
-                    byte[] buffer = new byte[64 * 1024];
-                    long pos = 0;
-                    int read;
-                    while ((read = in.read(buffer)) != -1) {
-                        fileObfuscationService.transform(buffer, 0, read, pos);
-                        out.write(buffer, 0, read);
-                        pos += read;
-                    }
-                }
-            }
-            return ResponseEntity.ok("Ajouté");
-        } catch (Exception e) {
-            log.error("[UPLOAD] Erreur ajout vidéo: {}", e.getMessage(), e);
-            return ResponseEntity.internalServerError().body("Erreur: " + e.getMessage());
-        }
     }
 }

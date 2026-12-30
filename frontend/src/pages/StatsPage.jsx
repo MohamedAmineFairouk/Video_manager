@@ -67,9 +67,6 @@ export default function StatsPage() {
     }
   }
 
-  const hours = stats?.connectionsByHour ?? []
-  const busiest = hours.reduce((a, h) => (h.value > (a?.value ?? 0) ? h : a), null)
-
   return (
     <div className="app">
       <Sidebar />
@@ -81,7 +78,7 @@ export default function StatsPage() {
 
         {resetOpen && (
           <div className="dash-panel dash-reset">
-            <p className="muted-note">Cette action supprime définitivement l’historique des vues et des accès. Confirme avec ton code PIN.</p>
+            <p className="muted-note">Cette action supprime définitivement l’historique des vues : toutes les notes retombent à leurs étoiles. Confirme avec ton code PIN.</p>
             <PinInput length={4} value={resetPin} onChange={setResetPin} onComplete={confirmReset} error={!!resetStatus} />
             {resetting && <div className="status">...</div>}
             {resetStatus && <div className="cl-error">{resetStatus}</div>}
@@ -95,7 +92,6 @@ export default function StatsPage() {
             <div className="dash-tiles">
               <StatTile icon="⏱" label="Temps total regardé" value={stats.totalWatchSeconds} format={longTime} note={`${formatClock(stats.averageWatchSeconds ?? 0)} en moyenne par vue`} spark={values(stats.watchMinutesByDay)} />
               <StatTile icon="👁" label="Vues au total" value={stats.totalVideoViews} note={`${number(stats.todayVideoViews ?? 0)} aujourd’hui`} />
-              <StatTile icon="🔌" label="Connexions au total" value={stats.totalAppAccesses} note={`${number(stats.todayAppAccesses ?? 0)} aujourd’hui`} spark={values(stats.connectionsByDay)} />
               <StatTile icon="🎬" label="Vidéos dans la bibliothèque" value={stats.videoProgress?.at(-1)?.total} note={`${number(stats.videoProgress?.at(-1)?.local ?? 0)} sur le PC`} spark={stats.videoProgress?.map((p) => p.total)} />
             </div>
 
@@ -118,16 +114,6 @@ export default function StatsPage() {
               </div>
             </Section>
 
-            <Section icon="🔌" title="Connexions">
-              <div className="stats-grid">
-                <ChartCard title="Par jour (30 j)" total={number(sum(stats.connectionsByDay))} data={stats.connectionsByDay} />
-                <ChartCard title="Par semaine (12 s)" total={number(sum(stats.connectionsByWeek))} data={stats.connectionsByWeek} />
-                <ChartCard title="Par mois (12 m)" total={number(sum(stats.connectionsByMonth))} data={stats.connectionsByMonth} />
-              </div>
-              <div style={{ marginTop: 16 }}>
-                <ChartCard title="Selon l’heure (tout l’historique)" total={busiest ? `surtout vers ${busiest.label}` : ''} data={hours} />
-              </div>
-            </Section>
           </>
         )}
       </main>

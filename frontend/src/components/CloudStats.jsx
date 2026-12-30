@@ -7,8 +7,7 @@ import { leastLoaded } from './CloudTarget'
 import { CountUp, Ring, Section, StatTile } from './Dash'
 import FreeTier from './FreeTier'
 import { formatSpeed } from './CloudQueue'
-import Placement from './Placement'
-import { formatBytes } from './StorageSection'
+import { formatBytes } from '../utils'
 
 const UP = 'rgb(var(--c-a))'
 const DOWN = '#338ced'
@@ -34,7 +33,6 @@ export default function CloudStats() {
   const { queue, finishedCount, sentCount } = useStorageJob()
   const [stats, setStats] = useState(null)
   const [accounts, setAccounts] = useState([])
-  const [places, setPlaces] = useState(null)
   const active = !!queue && (queue.speed.up > 0 || queue.speed.down > 0)
 
   useEffect(() => { watchStorageJob() }, [])
@@ -45,15 +43,12 @@ export default function CloudStats() {
     const id = setInterval(load, 10000)
     return () => clearInterval(id)
   }, [active, finishedCount, sentCount])
-  useEffect(() => { api.get('/storage/overview').then((o) => setPlaces(o.places)).catch(() => {}) }, [finishedCount, sentCount])
   useEffect(() => { api.get('/cloud/status').then((s) => setAccounts(s.accounts || [])).catch(() => {}) }, [finishedCount, sentCount])
 
   if (!stats || (!accounts.length && !stats.up.bytes && !stats.down.bytes)) return null
   const { up, down, today } = stats
   const days = (way) => stats.days.map((d) => ({ label: `${d.date.slice(8)}/${d.date.slice(5, 7)}`, value: mo(d[way]) }))
-  const hours = (way) => stats.hours.map((h) => ({ label: `${h.hour}h`, value: mo(h[way]) }))
   const total = (way) => formatBytes(stats.days.reduce((a, d) => a + d[way], 0))
-  const best = stats.hours.reduce((a, h) => (h.up > a.up ? h : a), stats.hours[0])
   const flow = Object.fromEntries(stats.accounts.map((a) => [a.slot, a]))
   const failures = up.failures + down.failures
 
@@ -62,8 +57,6 @@ export default function CloudStats() {
   const lightest = usable.filter((a) => a.kind !== 's3').length > 1 ? leastLoaded(accounts) : null
 
   return (
-    <>
-    {places && <Placement places={places} />}
     <Section icon="☁️" title="Flux avec le cloud" note={failures ? `⚠ ${plural(failures, 'échec')}` : null}>
       <div className={`stats-chart-card flow ${active ? 'live' : ''}`}>
         <div className="flow-end"><span aria-hidden="true">🖥</span><b>Ce PC</b></div>
@@ -82,8 +75,6 @@ export default function CloudStats() {
       <div className="cs-charts">
         <ChartCard title="Envoyé par jour (30 j)" total={total('up')} data={days('up')} color={UP} valueSuffix=" Mo" />
         <ChartCard title="Reçu par jour (30 j)" total={total('down')} data={days('down')} color={DOWN} valueSuffix=" Mo" />
-        <ChartCard title="Vitesse d’envoi selon l’heure" total={best.up > 0 ? `meilleure à ${best.hour}h` : ''} data={hours('up')} color={UP} valueSuffix=" Mo/s" />
-        <ChartCard title="Vitesse de réception selon l’heure" total="" data={hours('down')} color={DOWN} valueSuffix=" Mo/s" />
       </div>
       {accounts.length > 0 && (
         <div className="dash-accounts">
@@ -111,6 +102,5 @@ export default function CloudStats() {
         </div>
       )}
     </Section>
-    </>
   )
 }

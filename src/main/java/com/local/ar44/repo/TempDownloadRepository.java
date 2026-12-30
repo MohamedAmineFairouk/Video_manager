@@ -22,6 +22,9 @@ public interface TempDownloadRepository extends JpaRepository<TempDownload, Long
     @Query("select distinct t.playlistId from TempDownload t where t.playlistId < 0 and t.released = false")
     List<Long> openPlayers();
 
+    @Query("select distinct t.videoId from TempDownload t where t.released = false")
+    List<Long> heldVideoIds();
+
     boolean existsByVideoIdAndReleasedFalse(Long videoId);
 
     boolean existsByVideoIdAndPlaylistIdAndReleasedFalse(Long videoId, Long playlistId);
