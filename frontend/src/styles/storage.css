@@ -374,6 +374,9 @@
 .pl-limits { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 12px; font-size: 13px; }
 .pl-limits label { display: flex; align-items: center; gap: 7px; }
 .pl-limits .host-input { width: 86px; margin: 0; }
+.pl-limits .pl-address { width: 190px; }
+.pl-dot { width: 9px; height: 9px; border-radius: 50%; background: #64748b; }
+.pl-dot.on { background: #22c55e; box-shadow: 0 0 8px #22c55e; }
 .pl-alerts { margin: 0 2px; }
 .pl-play { flex-shrink: 0; padding: 0; border: 0; border-radius: 7px; background: none; cursor: pointer; line-height: 0; }
 .pl-goal { font-weight: 700; color: #fbbf24; }

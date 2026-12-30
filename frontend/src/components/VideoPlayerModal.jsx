@@ -13,7 +13,7 @@ import MontageEditor from './montage/MontageEditor'
 import AudioLevelerControl from './AudioLevelerControl'
 import useAudioLeveler from '../hooks/useAudioLeveler'
 import { toast } from '../toast'
-import { queueDelayText, sendToCloudQueue, useStorageJob } from '../storageJob'
+import { isReadOnIpad, queueDelayText, sendToCloudQueue, useStorageJob } from '../storageJob'
 import DownloadTime from './DownloadTime'
 import { NoteBadge } from './VideoCard'
 import ExportDialog from './ExportDialog'
@@ -67,7 +67,7 @@ function EditableEntityField({ icon, tooltip, items, editing, onToggleEdit, badg
 }
 
 export default function VideoPlayerModal() {
-  const { queue, index, isOpen, minimized, setMinimized, playlistInfo, closePlayer, goTo, removeFromQueue, moveInQueue, applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds } = usePlayer()
+  const { queue, index, isOpen, minimized, setMinimized, playlistInfo, closePlayer, goTo, removeFromQueue, moveInQueue, applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds, ipadState, checkIpad } = usePlayer()
   const [dragFrom, setDragFrom] = useState(null)
   const [dragOver, setDragOver] = useState(null)
   const video = isOpen && index >= 0 ? queue[index] : null
@@ -96,7 +96,22 @@ export default function VideoPlayerModal() {
   currentIdRef.current = video?.id ?? null
   useEffect(() => { setReintegration(null); setRecoverPct(null) }, [video?.id])
   const isAway = !!video?.exported && reintegration !== 'done' // plus sur ce PC
-  const isExported = isAway && !video.streamable // rien à lire tant qu'elle n'est pas revenue
+  const onIpad = isAway && isReadOnIpad(video) // lue sur l'iPad si son partage est ouvert
+  const ipadCheck = onIpad ? ipadState[video.id] : null
+  const isExported = isAway && !video.streamable && ipadCheck !== 'ready' // rien à lire pour le moment
+  // L'iPad s'est mis en veille pendant la lecture : on reprendra au même endroit.
+  const resumeRef = useRef(null) // { id, time }
+  const onReadError = () => {
+    if (!onIpad || ipadCheck !== 'ready') return
+    resumeRef.current = { id: video.id, time: videoRef.current?.currentTime || 0 }
+    checkIpad(video)
+  }
+  const onMetadata = () => {
+    const at = resumeRef.current
+    resumeRef.current = null
+    if (at?.id === video.id && at.time) videoRef.current.currentTime = at.time
+    updateTimeline()
+  }
   // Mise en file depuis le cloud : son téléchargement est déjà lancé (voir PlayerContext).
   const { job: storageJob, queue: cloudQueue } = useStorageJob()
   const isComing = (v) => !!v?.exported && (waitingIds.has(v.id) || loadingIds.has(v.id))
@@ -623,11 +638,19 @@ export default function VideoPlayerModal() {
                     <span>La lecture démarre dès que la vidéo est là. Elle quittera le PC à la fermeture du lecteur.</span>
                   </div>
                 )}
-                {isExported && !isComing(video) && (
+                {isExported && !isComing(video) && onIpad && !video.cloud && (
                   <div className="exported-overlay">
-                    <div className="exported-overlay-icon">{video.cloud ? '☁️' : '📱'}</div>
-                    <b>{video.cloud ? 'Vidéo dans le cloud' : 'Vidéo seulement sur l’iPad'}</b>
-                    <span>{video.cloud ? 'Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.' : 'Regarde-la sur l’iPad. Pour la remettre ici, copie son fichier sur le PC puis lance reorganiser.py retour.'}</span>
+                    <div className="exported-overlay-icon">📱</div>
+                    <b>{ipadCheck ? 'Vidéo sur l’iPad' : 'Connexion à l’iPad…'}</b>
+                    {ipadCheck && <span>{ipadCheck}</span>}
+                    {ipadCheck && <span>La lecture démarre toute seule dès que l’iPad répond.</span>}
+                  </div>
+                )}
+                {isExported && !isComing(video) && !(onIpad && !video.cloud) && (
+                  <div className="exported-overlay">
+                    <div className="exported-overlay-icon">☁️</div>
+                    <b>Vidéo dans le cloud</b>
+                    <span>Récupère-la pour la regarder : elle est téléchargée, déchiffrée et vérifiée.</span>
                     {video.cloud && <span className="dl-time"><DownloadTime ids={[video.id]} job={null} /></span>}
                     {video.cloud && playlistInfo && reintegration !== 'running' && (
                       <button type="button" className="btn" title="Elle quittera le PC quand la playlist sera supprimée" onClick={() => reintegrateNow(true)}>⏳ Télécharger pour cette playlist</button>
@@ -647,7 +670,8 @@ export default function VideoPlayerModal() {
                   onPlay={() => { setIsPlaying(true); triggerPulse(); leveler.resume() }}
                   onPause={() => { setIsPlaying(false); triggerPulse() }}
                   onTimeUpdate={updateTimeline}
-                  onLoadedMetadata={updateTimeline}
+                  onLoadedMetadata={onMetadata}
+                  onError={onReadError}
                   onVolumeChange={onVolumeChange}
                   onWaiting={() => setBuffering(true)}
                   onStalled={() => setBuffering(true)}
@@ -660,7 +684,7 @@ export default function VideoPlayerModal() {
                 <div className={`center-play-button ${pulse ? 'pulse' : ''}`} onAnimationEnd={() => setPulse(false)}>
                   {isPlaying ? '⏸' : '▶'}
                 </div>
-                <div className={`buffering-indicator ${buffering ? 'show' : ''}`} />
+                <div className={`buffering-indicator ${buffering && !isExported ? 'show' : ''}`} />
               </div>
 
               <div className={`yt-controls ${isFullscreenActive && !controlsVisible ? 'controls-hidden' : ''}`}>

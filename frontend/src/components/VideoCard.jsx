@@ -47,7 +47,7 @@ function PlaceBadge({ video: v }) {
   if (v.temporary && !v.exported) return <span className="exported-badge" title="Téléchargée pour une playlist ou une lecture : elle quittera le PC quand la playlist sera supprimée ou le lecteur fermé">⏳ Temporaire</span>
   const away = [v.cloud && (v.streamable ? '📡 S3' : '☁ Drive'), v.ipad && '📱 iPad'].filter(Boolean)
   if (!away.length) return null
-  const title = !v.exported ? 'Sur ce PC, avec une copie ailleurs' : v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée le temps de la regarder' : 'Seulement sur l’iPad'
+  const title = !v.exported ? 'Sur ce PC, avec une copie ailleurs' : v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée le temps de la regarder' : 'Sur l’iPad : lue directement quand son partage est ouvert'
   return <span className="exported-badge" title={title}>{away.join(' + ')}{!v.exported && ' + PC'}</span>
 }
 

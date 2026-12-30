@@ -164,6 +164,9 @@ export const cloudName = (v) => (v.streamable ? 'S3' : 'Drive')
 export const cloudIcon = (v) => (v.streamable ? '📡' : '☁')
 
 /** Le fichier n'est plus sur ce PC mais une copie est dans le cloud. */
+/** Pas sur ce PC ni dans un S3, mais copiée sur l'iPad : lisible quand son partage est ouvert. */
+export const isReadOnIpad = (v) => !!v.exported && !v.streamable && !!v.ipad
+
 export const isOnlyInCloud = (v) => !!v.exported && !!v.cloud
 
 /** Télécharge en tâche de fond les vidéos de la liste qui ne sont que dans le cloud. */

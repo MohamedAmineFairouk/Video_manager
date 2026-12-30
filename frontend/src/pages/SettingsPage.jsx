@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Sidebar from '../components/Sidebar'
 import PageHeader from '../components/PageHeader'
 import NamesPanels from '../components/NamesPanels'
+import IpadLink from '../components/IpadLink'
 import PinInput from '../components/PinInput'
 import { PageHero } from '../components/Dash'
 import { api } from '../api/client'
@@ -48,7 +49,7 @@ const PIN_STEPS = [
   { key: 'confirm', label: 'Confirmer', help: 'Confirme le nouveau code.' },
 ]
 
-/** Créateurs et tags, thème, code PIN. */
+/** Créateurs et tags, iPad, thème, code PIN. */
 export default function SettingsPage() {
   const [pinChangeStep, setPinChangeStep] = useState('current') // 'current' | 'new' | 'confirm'
   const [pinChangeValue, setPinChangeValue] = useState('')
@@ -109,6 +110,11 @@ export default function SettingsPage() {
         <PageHero icon="⚙️" title="Réglages" subtitle="Créateurs, tags, apparence et code" />
 
         <NamesPanels />
+
+        <section className="dash-panel">
+          <div className="org-head"><span className="dash-tile-icon" aria-hidden="true">📱</span><h2>iPad</h2></div>
+          <IpadLink />
+        </section>
 
         <div className="set-grid">
           <section className="dash-panel">

@@ -47,6 +47,7 @@ public class VideoController {
     private final com.local.ar44.service.CloudAccounts cloudAccounts;
     private final com.local.ar44.service.CloudStreamService cloudStream;
     private final com.local.ar44.repo.TempDownloadRepository tempDownloads;
+    private final com.local.ar44.service.IpadService ipad;
 
     public VideoController(VideoRepository videoRepository,
                            TagRepository tagRepository,
@@ -60,7 +61,8 @@ public class VideoController {
                            VideoWatchLogRepository videoWatchLogRepository,
                            com.local.ar44.service.CloudAccounts cloudAccounts,
                            com.local.ar44.service.CloudStreamService cloudStream,
-                           com.local.ar44.repo.TempDownloadRepository tempDownloads) {
+                           com.local.ar44.repo.TempDownloadRepository tempDownloads,
+                           com.local.ar44.service.IpadService ipad) {
         this.videoRepository = videoRepository;
         this.tagRepository = tagRepository;
         this.statsService = statsService;
@@ -74,6 +76,7 @@ public class VideoController {
         this.cloudAccounts = cloudAccounts;
         this.cloudStream = cloudStream;
         this.tempDownloads = tempDownloads;
+        this.ipad = ipad;
     }
 
     private Tag findOrCreateTag(String name) {
@@ -110,12 +113,24 @@ public class VideoController {
         log.debug("[STREAM #{}] Demande de lecture pour {} (Range='{}')", reqId, videoPath, rangeHeader);
         // Plus sur ce PC : lue directement dans son compte S3.
         Video remote = Files.exists(videoPath) ? null : cloudStream.find(fileName).orElse(null);
-        if (remote == null && !Files.exists(videoPath)) {
+        // Sinon sur l'iPad, si son partage est ouvert.
+        Video copied = remote != null || Files.exists(videoPath) ? null : ipad.video(fileName).orElse(null);
+        com.local.ar44.service.IpadService.Item onIpad = null;
+        if (copied != null) {
+            try {
+                onIpad = ipad.find(copied);
+            } catch (java.io.IOException e) {
+                log.warn("[STREAM #{}] {}", reqId, e.getMessage());
+                return ResponseEntity.status(503).build();
+            }
+        }
+        com.local.ar44.service.IpadService.Item ipadItem = onIpad;
+        if (remote == null && ipadItem == null && !Files.exists(videoPath)) {
             log.error("[STREAM #{}] Fichier vidéo introuvable: {}", reqId, videoPath);
             return ResponseEntity.notFound().build();
         }
 
-        long fileSize = remote != null ? remote.getCloudSize() : Files.size(videoPath);
+        long fileSize = remote != null ? remote.getCloudSize() : ipadItem != null ? ipadItem.size() : Files.size(videoPath);
         long start = 0;
         long end = fileSize - 1;
 
@@ -144,6 +159,7 @@ public class VideoController {
             // Ouvert par NIO (et non RandomAccessFile) : sous Windows, le fichier peut alors être
             // déplacé à la corbeille même pendant une lecture (remplacement, suppression).
             try (java.io.InputStream in = remote != null ? cloudStream.open(remote, rangeStart)
+                    : ipadItem != null ? ipad.open(ipadItem, rangeStart, rangeEnd)
                     : java.nio.channels.Channels.newInputStream(Files.newByteChannel(videoPath).position(rangeStart))) {
                 byte[] buffer = new byte[64 * 1024];
                 long remaining = totalToSend;
@@ -155,7 +171,7 @@ public class VideoController {
                                 reqId, pos, pos - rangeStart, totalToSend);
                         break;
                     }
-                    fileObfuscationService.transform(buffer, 0, read, pos);
+                    if (ipadItem == null) fileObfuscationService.transform(buffer, 0, read, pos); // en clair sur l'iPad
                     outputStream.write(buffer, 0, read);
                     pos += read;
                     remaining -= read;

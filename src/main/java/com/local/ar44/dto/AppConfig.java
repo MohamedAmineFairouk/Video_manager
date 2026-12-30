@@ -26,5 +26,6 @@ public class AppConfig {
     // Répartition d'après la note (voir PlacementService), en Go ; null = valeur par défaut
     private Integer placePcGb;
     private Integer placeIpadGb;
+    private String ipadUrl; // partage WebDAV de l'iPad (voir IpadService)
     private String theme; // thème de couleurs de l'interface (null = thème par défaut)
 }

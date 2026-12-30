@@ -15,6 +15,7 @@ import java.util.Optional;
 public interface VideoRepository extends JpaRepository<Video, Long> {
     boolean existsByCloudFileIdIsNotNull();
     Optional<Video> findFirstByFileNameAndCloudFileIdIsNotNull(String fileName);
+    Optional<Video> findFirstByIpadForFile(String fileName);
 
     /** { compte (null = le premier), nombre, octets } des vidéos du cloud. */
     @Query("select v.cloudAccount, count(v), sum(v.cloudSize) from Video v where v.cloudFileId is not null group by v.cloudAccount")

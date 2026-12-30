@@ -1,6 +1,6 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { downloadForPlayer, isOnlyInCloud, useRecoveredTick, useStorageJob, watchStorageJob } from '../storageJob'
+import { downloadForPlayer, isOnlyInCloud, isReadOnIpad, useRecoveredTick, useStorageJob, watchStorageJob } from '../storageJob'
 import { toast } from '../toast'
 
 // Numéro de ce lecteur pour le serveur : négatif, pour ne pas le confondre avec une playlist.
@@ -56,8 +56,30 @@ export function PlayerProvider({ children }) {
   // La vidéo ouverte, et la suivante si l'utilisateur l'a choisie (file ou playlist) : elle sera prête à temps.
   const current = isOpen ? queue[index] : null
   const next = isOpen && queue[index + 1] && !autoIds.has(queue[index + 1].id) ? queue[index + 1] : null
-  useEffect(() => { if (current) requestDownload([current]) }, [current?.id])
-  useEffect(() => { if (next) requestDownload([next]) }, [next?.id])
+  // Copiée sur l'iPad : lue là-bas si son partage répond, sinon téléchargée depuis le cloud si elle y est aussi.
+  const [ipadState, setIpadState] = useState({}) // { id : 'ready' | pourquoi elle ne peut pas être lue }
+  const checkIpad = useCallback(async (v) => {
+    const r = await api.get(`/ipad/videos/${v.id}`).catch(() => null)
+    const ready = !!r?.ready
+    setIpadState((prev) => ({ ...prev, [v.id]: ready ? 'ready' : r?.error || 'L’iPad ne répond pas.' }))
+    return ready
+  }, [])
+  const bring = (v) => {
+    if (!v) return undefined
+    if (!isReadOnIpad(v)) { requestDownload([v]); return undefined }
+    let left = false
+    checkIpad(v).then((ready) => { if (!ready && !left) requestDownload([v]) })
+    return () => { left = true }
+  }
+  useEffect(() => bring(current), [current?.id])
+  useEffect(() => bring(next), [next?.id])
+  // Seulement sur l'iPad et il ne répond pas : la lecture démarre dès que son partage est ouvert.
+  const waitsIpad = !!current && isReadOnIpad(current) && !current.cloud && !!ipadState[current.id] && ipadState[current.id] !== 'ready'
+  useEffect(() => {
+    if (!waitsIpad) return undefined
+    const timer = setInterval(() => checkIpad(current), 4000)
+    return () => clearInterval(timer)
+  }, [waitsIpad, current?.id])
   // Lue directement depuis le cloud : son début est demandé d'avance, une fois la vidéo actuelle bien lancée.
   const upcoming = isOpen ? queue[index + 1] : null
   useEffect(() => {
@@ -196,7 +218,7 @@ export function PlayerProvider({ children }) {
   // `addToQueue` et `playNext` acceptent une vidéo ou une liste de vidéos (ex. une playlist entière).
   const addToQueue = useCallback((videoOrList) => {
     const videos = Array.isArray(videoOrList) ? videoOrList : [videoOrList]
-    requestDownload(videos)
+    requestDownload(videos.filter((v) => !isReadOnIpad(v))) // celles de l'iPad : vérifiées à leur tour
     if (!isOpen) { openMiniPlayer(videos); return }
     const addedIds = new Set(videos.map((v) => v.id))
     setQueue((prev) => {
@@ -217,7 +239,7 @@ export function PlayerProvider({ children }) {
 
   const playNext = useCallback((videoOrList) => {
     const list = Array.isArray(videoOrList) ? videoOrList : [videoOrList]
-    requestDownload(list)
+    requestDownload(list.filter((v) => !isReadOnIpad(v)))
     if (!isOpen) { openMiniPlayer(list); return }
     // La vidéo en cours n'est pas remise juste après elle-même.
     const videos = list.filter((v) => v.id !== queue[index]?.id)
@@ -268,7 +290,7 @@ export function PlayerProvider({ children }) {
     <PlayerContext.Provider value={{
       queue, index, isOpen, minimized, setMinimized, playlistInfo,
       openPlayer, playFromList, closePlayer, goTo, addToQueue, playNext, removeFromQueue, moveInQueue,
-      applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds,
+      applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds, ipadState, checkIpad,
     }}>
       {children}
     </PlayerContext.Provider>
