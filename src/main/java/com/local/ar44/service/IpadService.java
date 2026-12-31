@@ -15,6 +15,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -70,6 +72,20 @@ public class IpadService {
     public boolean byCable() {
         String url = url();
         return url != null && cableUrl(url) != null;
+    }
+
+    /** Le partage de l'iPad est-il ouvert à l'instant ? Simple connexion : ne gêne pas un envoi en cours. */
+    public boolean reachable() {
+        if (byCable()) return true;
+        String url = url();
+        if (url == null) return false;
+        URI u = URI.create(url);
+        try (Socket s = new Socket()) {
+            s.connect(new InetSocketAddress(u.getHost(), u.getPort() < 0 ? 80 : u.getPort()), 2_000);
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private String cableUrl(String url) {

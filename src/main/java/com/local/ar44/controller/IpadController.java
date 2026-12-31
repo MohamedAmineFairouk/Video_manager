@@ -31,6 +31,7 @@ public class IpadController {
         Map<String, Object> m = new HashMap<>();
         m.put("url", ipad.url());
         try {
+            if (!ipad.reachable()) throw new IOException(IpadService.OFF); // la liste gardée ne prouve rien
             m.put("count", ipad.list().size());
             m.put("online", true);
             m.put("cable", ipad.byCable());
@@ -38,6 +39,13 @@ public class IpadController {
             m.put("online", false);
         }
         return m;
+    }
+
+    /** { known, online, cable } pour le voyant, sans lire la liste. */
+    @GetMapping("/link")
+    public Map<String, Object> link() {
+        boolean online = ipad.reachable();
+        return Map.of("known", ipad.url() != null, "online", online, "cable", online && ipad.byCable());
     }
 
     @PostMapping

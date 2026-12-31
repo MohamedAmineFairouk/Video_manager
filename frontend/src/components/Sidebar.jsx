@@ -41,34 +41,46 @@ function RecentPlaylists() {
   )
 }
 
-// Petit voyant : vert si la base de données répond.
-function DbStatus() {
-  const [state, setState] = useState('wait')
+// Petit voyant : vert ou rouge selon check ({ ok, text }, ou null pour ne rien montrer), revérifié tout seul.
+function Light({ check, every, waiting, failed }) {
+  const [state, setState] = useState({ on: 'wait', text: waiting })
   const [tries, setTries] = useState(0)
 
   useEffect(() => {
     let left = false
     let timer
-    const check = async () => {
+    const run = async () => {
       let next
       try {
         const slow = new Promise((_, no) => { setTimeout(() => no(new Error('trop long')), 6000) })
-        next = (await Promise.race([api.get('/health'), slow])).db ? 'on' : 'off'
-      } catch { next = 'off' }
+        const r = await Promise.race([check(), slow])
+        next = r && { on: r.ok ? 'on' : 'off', text: r.text }
+      } catch { next = { on: 'off', text: failed } }
       if (left) return
       setState(next)
-      timer = setTimeout(check, next === 'on' ? 20000 : 5000)
+      timer = setTimeout(run, next?.on === 'on' ? every : 5000)
     }
-    check()
+    run()
     return () => { left = true; clearTimeout(timer) }
-  }, [tries])
+  }, [tries, check, every, failed])
 
-  const text = { wait: 'Vérification…', on: 'Base connectée', off: 'Base non connectée' }[state]
+  if (!state) return null
   return (
-    <button type="button" className={`db-status ${state}`} title={`${text} : cliquer pour revérifier`} onClick={() => { setState('wait'); setTries((n) => n + 1) }}>
-      <i aria-hidden="true" /><span role="status">{text}</span>
+    <button type="button" className={`db-status ${state.on}`} title={`${state.text} : cliquer pour revérifier`} onClick={() => { setState({ on: 'wait', text: waiting }); setTries((n) => n + 1) }}>
+      <i aria-hidden="true" /><span role="status">{state.text}</span>
     </button>
   )
+}
+
+const checkDb = async () => {
+  const ok = (await api.get('/health')).db
+  return { ok, text: ok ? 'Base connectée' : 'Base non connectée' }
+}
+
+// Pas de voyant tant que l'adresse de l'iPad n'est pas renseignée.
+const checkIpad = async () => {
+  const s = await api.get('/ipad/link')
+  return s.known ? { ok: s.online, text: s.online ? `iPad connecté (${s.cable ? 'câble' : 'Wi-Fi'})` : 'iPad non connecté' } : null
 }
 
 export default function Sidebar({ children }) {
@@ -85,7 +97,10 @@ export default function Sidebar({ children }) {
         ))}
       </div>
 
-      <DbStatus />
+      <div className="db-lights">
+        <Light check={checkDb} every={20000} waiting="Base…" failed="Base non connectée" />
+        <Light check={checkIpad} every={5000} waiting="iPad…" failed="iPad non connecté" />
+      </div>
 
       {children}
 
