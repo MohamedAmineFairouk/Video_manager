@@ -4,7 +4,7 @@ import { toast } from '../toast'
 
 /** Le partage de l'iPad : joignable ou non, et son adresse. Ses vidéos se lisent ici quand il est ouvert. */
 export default function IpadLink() {
-  const [state, setState] = useState(null) // { url, online, count }
+  const [state, setState] = useState(null) // { url, online, count, cable }
   const [address, setAddress] = useState(null) // en cours de saisie
 
   useEffect(() => {
@@ -40,8 +40,8 @@ export default function IpadLink() {
     <p className="st-muted pl-help">
       <span className={`pl-dot ${state.online ? 'on' : ''}`} aria-hidden="true" />
       {!state.url ? 'iPad : donne son adresse pour lire ses vidéos ici.'
-        : state.online ? `iPad connecté : ${state.count} vidéo${state.count > 1 ? 's' : ''} à lire directement ici.`
-          : 'iPad non connecté : ouvre l’application de partage sur l’iPad pour lire ses vidéos ici.'}
+        : state.online ? `iPad connecté par ${state.cable ? 'câble' : 'Wi-Fi'} : ${state.count} vidéo${state.count > 1 ? 's' : ''} à lire directement ici.`
+          : 'iPad non connecté : ouvre l’application de partage sur l’iPad (branché en USB, c’est plus rapide) pour lire ses vidéos ici.'}
       <button type="button" className="st-link" onClick={() => setAddress((state.url || '').replace('http://', ''))}>{state.url ? 'Changer l’adresse' : 'Ajouter l’adresse'}</button>
     </p>
   )

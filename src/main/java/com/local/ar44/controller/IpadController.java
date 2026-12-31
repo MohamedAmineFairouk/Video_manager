@@ -25,7 +25,7 @@ public class IpadController {
         this.videos = videos;
     }
 
-    /** { url, online, count } */
+    /** { url, online, count, cable } */
     @GetMapping
     public Map<String, Object> state() {
         Map<String, Object> m = new HashMap<>();
@@ -33,6 +33,7 @@ public class IpadController {
         try {
             m.put("count", ipad.list().size());
             m.put("online", true);
+            m.put("cable", ipad.byCable());
         } catch (IOException e) {
             m.put("online", false);
         }

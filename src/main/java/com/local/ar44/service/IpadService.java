@@ -31,7 +31,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Lecture des vidéos copiées sur l'iPad, par le partage WebDAV d'une application ouverte sur celui-ci.
+ * Lecture des vidéos copiées sur l'iPad, par le partage WebDAV d'une application ouverte sur celui-ci,
+ * à travers le câble USB s'il est branché, sinon par le Wi-Fi.
  * Les fichiers y sont en clair et se terminent par « [numéro].mp4 » . Seule la synchro (SyncService) y écrit.
  */
 @Service
@@ -49,18 +50,37 @@ public class IpadService {
     private final AppConfigService config;
     private final VideoRepository videos;
     private final StorageService storage;
+    private final IpadCable cable;
     // HTTP/1.1 : le serveur de l'iPad ne connaît rien d'autre.
     private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(Duration.ofSeconds(3)).build();
     private Listing last; // items null : l'iPad ne répondait pas
 
-    public IpadService(AppConfigService config, VideoRepository videos, StorageService storage) {
+    public IpadService(AppConfigService config, VideoRepository videos, StorageService storage, IpadCable cable) {
         this.config = config;
         this.videos = videos;
         this.storage = storage;
+        this.cable = cable;
     }
 
     public String url() {
         return config.getConfig().getIpadUrl();
+    }
+
+    /** Vrai si l'iPad est lu par le câble USB en ce moment. */
+    public boolean byCable() {
+        String url = url();
+        return url != null && cableUrl(url) != null;
+    }
+
+    private String cableUrl(String url) {
+        int port = URI.create(url).getPort();
+        return cable.url(port < 0 ? 80 : port);
+    }
+
+    /** L'adresse à utiliser maintenant : le câble s'il est branché, sinon le Wi-Fi. */
+    private String route(String url) {
+        String c = cableUrl(url);
+        return c != null ? c : url;
     }
 
     /** « 192.168.1.20:8989 » suffit ; vide pour ne plus utiliser l'iPad. */
@@ -106,7 +126,7 @@ public class IpadService {
     }
 
     private Map<Long, Item> read(String url) throws Exception {
-        HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(url + "/")).timeout(Duration.ofSeconds(8))
+        HttpResponse<byte[]> r = http.send(HttpRequest.newBuilder(URI.create(route(url) + "/")).timeout(Duration.ofSeconds(8))
                 .header("Depth", "1").method("PROPFIND", HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofByteArray());
         if (r.statusCode() != 207) throw new IOException("réponse " + r.statusCode());
         DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
@@ -188,7 +208,7 @@ public class IpadService {
     private HttpURLConnection connect(String path, String method, int readTimeout) throws IOException {
         String url = url();
         if (url == null) throw new IOException(OFF);
-        HttpURLConnection c = (HttpURLConnection) URI.create(url + UriUtils.encodePath(path, StandardCharsets.UTF_8)).toURL().openConnection();
+        HttpURLConnection c = (HttpURLConnection) URI.create(route(url) + UriUtils.encodePath(path, StandardCharsets.UTF_8)).toURL().openConnection();
         c.setRequestMethod(method);
         c.setConnectTimeout(3_000);
         c.setReadTimeout(readTimeout);
