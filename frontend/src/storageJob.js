@@ -7,7 +7,6 @@ import { toast } from './toast'
 
 const POLL_MS = 700
 const DONE = {
-  'ipad-only': { icon: '📱', one: 'vidéo gardée seulement sur l’iPad', many: 'vidéos gardées seulement sur l’iPad' },
   queue: { one: 'vidéo envoyée dans le cloud', many: 'vidéos envoyées dans le cloud' },
   'cloud-remove': { icon: '🗑️', one: 'vidéo supprimée du cloud', many: 'vidéos supprimées du cloud' },
   reintegrate: { icon: '📥', one: 'vidéo récupérée', many: 'vidéos récupérées' },
@@ -130,8 +129,7 @@ async function changeQueue(path, body) {
 }
 
 /** Ajoute des vidéos à la file d'envoi. keepLocal = false : supprimées du PC une fois envoyées. */
-// account : numéro du compte (celui d'un S3 ou d'un Drive), 0 pour le Drive le moins chargé. Une vidéo déjà dans l'autre
-// sorte de cloud y est déplacée. Sans account : celui des réglages, et rien ne change de cloud.
+// account : numéro du Drive, 0 pour le moins chargé. Sans account : celui des réglages.
 export const sendToCloudQueue = (ids, keepLocal, account = null) => changeQueue('/cloud/upload', { ids, keepLocal, account })
 /** Reprend la file et relance les vidéos en échec (toutes si ids est vide). */
 export const retryCloudQueue = (ids) => changeQueue('/cloud/queue/retry', { ids })
@@ -159,15 +157,14 @@ export async function startStorageJob(path, body) {
   watchStorageJob()
 }
 
-/** « Drive » ou « S3 » : une vidéo n'est que dans un cloud, et seul un S3 se lit directement. */
-export const cloudName = (v) => (v.streamable ? 'S3' : 'Drive')
-export const cloudIcon = (v) => (v.streamable ? '📡' : '☁')
+/** Pas sur ce PC, mais copiée sur l'iPad : lisible quand son partage est ouvert. */
+export const isReadOnIpad = (v) => !!v.exported && !!v.ipad
 
-/** Le fichier n'est plus sur ce PC mais une copie est dans le cloud. */
-/** Pas sur ce PC ni dans un S3, mais copiée sur l'iPad : lisible quand son partage est ouvert. */
-export const isReadOnIpad = (v) => !!v.exported && !v.streamable && !!v.ipad
+/** Pas sur ce PC, mais peut y être téléchargée. */
+export const isDownloadable = (v) => !!v.exported && !!v.cloud
 
-export const isOnlyInCloud = (v) => !!v.exported && !!v.cloud
+/** Seulement dans un Drive : il faut la télécharger pour la regarder. */
+export const isOnlyInCloud = (v) => isDownloadable(v) && !v.ipad
 
 /** Télécharge en tâche de fond les vidéos de la liste qui ne sont que dans le cloud. */
 export function recoverVideos(videos) {
@@ -213,7 +210,7 @@ export async function keepOnPc(videos) {
 }
 
 async function download(videos, path) {
-  const ids = [...new Set(videos.filter(isOnlyInCloud).map((v) => v.id))]
+  const ids = [...new Set(videos.filter(isDownloadable).map((v) => v.id))]
   if (!ids.length) return
   try {
     await startStorageJob(path, { ids })

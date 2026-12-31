@@ -48,7 +48,7 @@ public class CloudQueueService {
     });
 
     /** Quand les envois peuvent partir. mode : now | window | manual ; limit en octets par seconde (0 : aucune). */
-    public record Settings(String mode, String from, String to, Long limit, Boolean keepAwake, Integer target) {
+    public record Settings(String mode, String from, String to, Long limit, Boolean keepAwake, Integer target, Boolean auto) {
         LocalTime start() { return LocalTime.parse(from); }
         LocalTime end() { return LocalTime.parse(to); }
 
@@ -57,9 +57,15 @@ public class CloudQueueService {
             if (a.equals(b)) return true;
             return a.isBefore(b) ? !now.isBefore(a) && now.isBefore(b) : !now.isBefore(a) || now.isBefore(b);
         }
+
+        /** Début de la plage en cours. */
+        String night(LocalDateTime now) {
+            LocalDateTime begin = now.toLocalDate().atTime(start());
+            return (begin.isAfter(now) ? begin.minusDays(1) : begin).toString();
+        }
     }
 
-    private volatile Settings settings = new Settings("now", "02:00", "07:00", 0L, false, null);
+    private volatile Settings settings = new Settings("now", "02:00", "07:00", 0L, false, null, true);
     private volatile boolean paused;            // par l'utilisateur, même après un redémarrage
     private volatile boolean sendAll;           // « Envoyer maintenant » : jusqu'à ce que la file soit vide
     private final Set<Long> sendNow = Collections.synchronizedSet(new LinkedHashSet<>()); // vidéos à envoyer sans attendre
@@ -75,16 +81,16 @@ public class CloudQueueService {
     private volatile Long currentId;
     private volatile StorageService.StorageJob progress;
     private volatile Long cancelled;
-    private volatile boolean fetching; // déplacement : la vidéo revient d'abord de son cloud actuel
     private volatile int sent; // depuis le démarrage
+    private volatile SyncService sync; // suit le même horaire
 
     /** Rien ne partira tant que l'utilisateur n'a pas agi. */
-    private static class Blocked extends IOException {
+    static class Blocked extends IOException {
         Blocked(String message) { super(message); }
     }
 
     /** Le cloud est injoignable pour l'instant. */
-    private static class Offline extends IOException {
+    static class Offline extends IOException {
         Offline(String message) { super(message); }
     }
 
@@ -108,7 +114,8 @@ public class CloudQueueService {
         AppConfig c = config.getConfig();
         settings = new Settings(c.getCloudMode() == null ? "now" : c.getCloudMode(),
                 c.getCloudFrom() == null ? "02:00" : c.getCloudFrom(), c.getCloudTo() == null ? "07:00" : c.getCloudTo(),
-                c.getCloudLimit() == null ? 0 : c.getCloudLimit(), Boolean.TRUE.equals(c.getCloudKeepAwake()), c.getCloudTarget());
+                c.getCloudLimit() == null ? 0 : c.getCloudLimit(), Boolean.TRUE.equals(c.getCloudKeepAwake()), c.getCloudTarget(),
+                !Boolean.FALSE.equals(c.getSyncAuto()));
         paused = Boolean.TRUE.equals(c.getCloudPaused());
         meter.setLimit(settings.limit());
         resume();
@@ -118,13 +125,35 @@ public class CloudQueueService {
     // ------------------------------------------------------------------ quand envoyer
 
     private boolean allowed() {
-        if (sendAll) return true;
-        if (paused) return false;
+        return sendAll || !paused && onTime();
+    }
+
+    /** L'horaire choisi permet de travailler maintenant. */
+    boolean onTime() {
         return switch (settings.mode()) {
             case "window" -> settings.open(LocalTime.now());
             case "manual" -> false;
             default -> true;
         };
+    }
+
+    Settings settings() { return settings; }
+
+    void attach(SyncService s) { sync = s; }
+
+    /** Le Drive qui recevra cette vidéo : « planned » s'il convient, sinon le moins chargé. margin reste toujours libre. */
+    int driveFor(Video v, Integer planned, long margin) throws IOException {
+        checkReady();
+        long needed = needed(v);
+        if (needed == 0) return target(v, new CloudQueueItem(), 0);
+        if (planned != null && storage.startedUpload(v) == null && drives.get(planned).isConnected() && account(planned).free() >= needed + margin) return planned;
+        int slot = target(v, new CloudQueueItem(), needed + margin);
+        if (account(slot).free() < needed + margin) throw new NoRoom("Plus assez de place dans les Drive pour cette vidéo (" + StorageService.human(needed) + ").");
+        return slot;
+    }
+
+    static class NoRoom extends IOException {
+        NoRoom(String message) { super(message); }
     }
 
     /** Prochaine vidéo qui a le droit de partir. */
@@ -155,11 +184,18 @@ public class CloudQueueService {
             synchronized (this) {
                 if (!inStep && state.equals("scheduled") && pick() != null) schedule(0);
             }
-            keepAwake.set(inStep || storage.isBusy()
-                    || (settings.keepAwake() && (state.equals("scheduled") || state.equals("waiting"))));
+            SyncService s = sync;
+            if (s != null) s.auto();
+            keepAwake.set(inStep || storage.isBusy() || s != null && s.isWorking()
+                    || settings.keepAwake() && (state.equals("scheduled") || state.equals("waiting") || s != null && s.isWaiting() || autoSoon()));
         } catch (RuntimeException e) {
             log.error("[CLOUD] Horloge de la file : {}", e.getMessage());
         }
+    }
+
+    /** La synchro automatique part dans moins de 8 h : le PC ne doit pas s'endormir avant. */
+    private boolean autoSoon() {
+        return settings.auto() && settings.mode().equals("window") && untilStart() < 8 * 3600_000L;
     }
 
     public synchronized Map<String, Object> saveSettings(Settings s) {
@@ -172,9 +208,8 @@ public class CloudQueueService {
         }
         long limit = s.limit() == null ? 0 : s.limit();
         if (limit != 0 && limit < 50 * 1024) throw new IllegalArgumentException("Limite de débit trop basse.");
-        if (s.target() != null && CloudAccounts.isS3(s.target())) throw new IllegalArgumentException("Un S3 se choisit au moment de l'export.");
         if (s.target() != null && !drives.get(s.target()).isConnected()) throw new IllegalArgumentException("Ce compte n'est pas connecté.");
-        Settings next = new Settings(s.mode(), s.from(), s.to(), limit, Boolean.TRUE.equals(s.keepAwake()), s.target());
+        Settings next = new Settings(s.mode(), s.from(), s.to(), limit, Boolean.TRUE.equals(s.keepAwake()), s.target(), !Boolean.FALSE.equals(s.auto()));
         AppConfig c = config.getConfig();
         c.setCloudMode(next.mode());
         c.setCloudFrom(next.from());
@@ -182,6 +217,7 @@ public class CloudQueueService {
         c.setCloudLimit(next.limit());
         c.setCloudKeepAwake(next.keepAwake());
         c.setCloudTarget(next.target());
+        c.setSyncAuto(next.auto());
         boolean rules = !next.mode().equals(settings.mode());
         if (rules) c.setCloudPaused(false); // un nouveau mode annule « Pause » et « Envoyer maintenant »
         config.saveConfig(c);
@@ -192,6 +228,7 @@ public class CloudQueueService {
         settings = next;
         meter.setLimit(limit);
         if (state.equals("paused") || state.equals("scheduled")) resume();
+        if (sync != null) sync.wake();
         return status();
     }
 
@@ -233,35 +270,28 @@ public class CloudQueueService {
     // ------------------------------------------------------------------ actions
 
     /**
-     * account : compte voulu pour ces vidéos ; 0 : le Google Drive le moins chargé ; null : celui des réglages, en
-     * laissant où elles sont celles déjà dans un cloud. Une vidéo n'est que dans un cloud : choisir l'autre sorte la déplace.
+     * account : compte voulu pour ces vidéos ; 0 : le Google Drive le moins chargé ; null : celui des réglages.
+     * Celles déjà dans un cloud restent où elles sont.
      */
     public synchronized Map<String, Object> add(List<Long> ids, boolean keepLocal, Integer account) {
         checkReady();
         if (account != null && account != 0 && !drives.get(account).isConnected()) throw new IllegalArgumentException("Ce compte n'est pas connecté.");
-        boolean s3 = account != null && CloudAccounts.isS3(account);
-        Set<Long> moves = new HashSet<>();
-        List<Video> toSend = videos.findAllById(ids).stream().filter(v -> v.getFileName() != null).filter(v -> {
-            boolean move = account != null && v.isInCloud() && CloudAccounts.isS3(v.cloudSlot()) != s3;
-            if (move) moves.add(v.getId());
-            return move || !Boolean.TRUE.equals(v.getExported());
-        }).toList();
+        List<Video> toSend = videos.findAllById(ids).stream().filter(v -> v.getFileName() != null && !Boolean.TRUE.equals(v.getExported())).toList();
         if (toSend.isEmpty()) throw new IllegalArgumentException("Aucune vidéo à envoyer.");
 
         Integer target = account != null ? (account == 0 ? null : account)
-                : settings.target() != null && !CloudAccounts.isS3(settings.target()) && drives.get(settings.target()).isConnected() ? settings.target() : null;
+                : settings.target() != null && drives.get(settings.target()).isConnected() ? settings.target() : null;
         Set<Long> known = new HashSet<>();
         long needed = 0;
         for (CloudQueueItem i : queue.findAll()) {
             known.add(i.getVideoId());
-            if (i.getError() == null && (target == null || target.equals(i.getAccount()))) needed += videos.findById(i.getVideoId()).map(v -> needed(v, moving(v, i))).orElse(0L);
+            if (i.getError() == null && (target == null || target.equals(i.getAccount()))) needed += videos.findById(i.getVideoId()).map(this::needed).orElse(0L);
         }
-        long added = toSend.stream().filter(v -> !known.contains(v.getId())).mapToLong(v -> needed(v, moves.contains(v.getId()))).sum();
+        long added = toSend.stream().filter(v -> !known.contains(v.getId())).mapToLong(this::needed).sum();
         if (added > 0) {
-            if (target == null && drives.connectedDrives().isEmpty()) throw new IllegalArgumentException("Aucun Google Drive connecté : choisis le S3 comme destination.");
             try {
                 long free = 0;
-                for (CloudAccount d : target == null ? drives.connectedDrives() : List.of(drives.get(target))) {
+                for (CloudAccount d : target == null ? drives.connected() : List.of(drives.get(target))) {
                     long f = d.usage().free();
                     free = f == Long.MAX_VALUE || free == Long.MAX_VALUE ? Long.MAX_VALUE : free + f;
                 }
@@ -283,7 +313,6 @@ public class CloudQueueService {
                 item.setAddedAt(LocalDateTime.now());
             }
             item.setAccount(target);
-            item.setMove(moves.contains(id));
             item.setKeepLocal(keepLocal);
             item.setError(null);
             queue.save(item);
@@ -310,10 +339,7 @@ public class CloudQueueService {
             queue.findByVideoId(id).ifPresent(queue::delete);
             sendNow.remove(id);
             if (id.equals(currentId)) cancelled = id;
-            else {
-                storage.abandonStarted(id);
-                storage.dropFetched(id);
-            }
+            else storage.abandonStarted(id);
         }
         resume();
         return status();
@@ -342,15 +368,11 @@ public class CloudQueueService {
             m.put("status", current ? "running" : i.getError() != null ? "error" : "pending");
             m.put("error", i.getError());
             m.put("account", i.getAccount());
-            boolean moving = moving(v, i);
-            m.put("to", (moving || !v.isInCloud() ? wantsS3(i) : CloudAccounts.isS3(v.cloudSlot())) ? "s3" : "drive");
-            m.put("move", moving);
-            m.put("fetching", current && fetching);
             m.put("now", first.contains(v.getId()));
             long[] begun = current ? null : storage.startedUpload(v);
             m.put("sentBytes", begun == null ? 0 : begun[1]);
             items.add(m);
-            if (i.getError() == null) pendingBytes += needed(v, moving);
+            if (i.getError() == null) pendingBytes += needed(v);
         }
         StorageService.StorageJob p = progress;
         Map<String, Object> m = new LinkedHashMap<>();
@@ -372,7 +394,7 @@ public class CloudQueueService {
         return m;
     }
 
-    private long untilStart() {
+    long untilStart() {
         LocalDateTime now = LocalDateTime.now(), next = now.toLocalDate().atTime(settings.start());
         if (!next.isAfter(now)) next = next.plusDays(1);
         return Duration.between(now, next).toMillis();
@@ -444,7 +466,6 @@ public class CloudQueueService {
             return;
         }
         if (problem instanceof CancellationException) storage.abandonStarted(item.getVideoId());
-        if (problem != null) storage.dropFetched(item.getVideoId());
         sendNow.remove(item.getVideoId());
         // Relue : elle a pu être retirée, ou remise en file avec une autre option, pendant l'envoi.
         CloudQueueItem fresh = queue.findById(item.getId()).orElse(null);
@@ -475,16 +496,15 @@ public class CloudQueueService {
             return;
         }
         if (Boolean.TRUE.equals(v.getExported()) && !storage.hasLocalFile(v)) {
-            if (v.isInCloud() && !moving(v, item)) return; // déjà expédiée
-            if (!v.isInCloud()) throw new IOException("elle n'est plus sur ce PC (autre disque)");
+            if (v.isInCloud()) return; // déjà expédiée
+            throw new IOException("elle n'est plus sur ce PC (autre disque)");
         }
         try {
             checkReady();
         } catch (IllegalArgumentException e) {
             throw new Blocked(e.getMessage());
         }
-        boolean moving = moving(v, item);
-        long needed = needed(v, moving);
+        long needed = needed(v);
         int account = target(v, item, needed);
         long free = account(account).free();
         if (needed > free) {
@@ -498,27 +518,13 @@ public class CloudQueueService {
                 if (id.equals(cancelled)) throw new CancellationException();
                 if (storage.hasWaiting() || !(allowed() || sendNow.contains(id))) throw new StorageService.PausedException();
             };
-            if (moving) {
-                try {
-                    fetching = !storage.hasLocalFile(v);
-                    storage.fetchToMove(v, j, check);
-                } finally {
-                    fetching = false;
-                }
-                j.bytesDone = 0;
-            }
             storage.copyToCloud(v, account, j, check);
-            if (moving || !v.isInCloud()) meter.file(true, account, true); // sinon rien n'a été envoyé
+            if (!v.isInCloud()) meter.file(true, account, true); // sinon rien n'a été envoyé
             CloudQueueItem fresh = queue.findById(item.getId()).orElse(null);
-            if (fresh == null) { // retirée pendant l'envoi : le fichier local reste
-                storage.dropFetched(id);
-                return;
-            }
+            if (fresh == null) return; // retirée pendant l'envoi : le fichier local reste
             if (!fresh.isKeepLocal()) {
                 storage.removeLocal(v);
                 temps.deleteByVideoId(id);
-            } else if (Boolean.TRUE.equals(v.getExported())) {
-                storage.markLocal(v); // déplacée en la gardant aussi sur le PC
             }
             sent++;
             log.warn("[CLOUD] Vidéo {} {} {}", id, fresh.isKeepLocal() ? "copiée dans" : "expédiée dans", drives.get(account).label());
@@ -534,22 +540,15 @@ public class CloudQueueService {
         }
     }
 
-    private static boolean wantsS3(CloudQueueItem i) { return i.getAccount() != null && CloudAccounts.isS3(i.getAccount()); }
-
-    /** Demandée dans l'autre sorte de cloud, et pas encore arrivée. */
-    private static boolean moving(Video v, CloudQueueItem i) {
-        return Boolean.TRUE.equals(i.getMove()) && v.isInCloud() && CloudAccounts.isS3(v.cloudSlot()) != wantsS3(i);
-    }
-
     /** Compte où envoyer : celui de l'ancienne copie ou de l'envoi commencé, sinon celui choisi, sinon le Drive le moins chargé où elle tient. */
     private int target(Video v, CloudQueueItem item, long needed) throws IOException {
-        if (v.isInCloud() && !moving(v, item)) {
+        if (v.isInCloud()) {
             if (!drives.of(v).isConnected()) throw new IOException("sa copie est dans " + drives.of(v).label() + ", qui n'est pas connecté");
             return v.cloudSlot();
         }
         long[] begun = storage.startedUpload(v);
         if (begun != null && drives.get((int) begun[0]).isConnected()
-                && (item.getAccount() == null ? !CloudAccounts.isS3((int) begun[0]) : begun[0] == item.getAccount())) return (int) begun[0];
+                && (item.getAccount() == null || begun[0] == item.getAccount())) return (int) begun[0];
         if (item.getAccount() != null) {
             CloudAccount d = drives.get(item.getAccount());
             if (!d.isConnected()) throw new IOException("le compte choisi, " + d.label() + ", n'est pas connecté");
@@ -558,7 +557,7 @@ public class CloudQueueService {
         CloudAccount.Usage best = null;
         int slot = 0;
         IOException problem = null;
-        for (CloudAccount d : drives.connectedDrives()) {
+        for (CloudAccount d : drives.connected()) {
             try {
                 CloudAccount.Usage a = account(d.slot());
                 if (best == null || better(a, best, needed)) {
@@ -569,7 +568,7 @@ public class CloudQueueService {
                 if (problem == null || e instanceof Offline) problem = e;
             }
         }
-        if (best == null) throw problem == null ? new Blocked("Aucun Google Drive connecté : reconnecte-le, ou choisis le S3 pour ces vidéos.") : problem;
+        if (best == null) throw problem == null ? new Blocked("Aucun Google Drive connecté : reconnecte-le.") : problem;
         return slot;
     }
 
@@ -590,14 +589,14 @@ public class CloudQueueService {
         }
     }
 
-    private void checkReady() {
+    void checkReady() {
         if (!drives.isConnected()) throw new IllegalArgumentException("Connecte d'abord un compte cloud.");
         if (keys.isMissing()) throw new IllegalArgumentException("La clé de chiffrement est absente : remets-la dans " + drives.dir());
         if (!keys.isSaved()) throw new IllegalArgumentException("Sauvegarde d'abord la clé de chiffrement.");
     }
 
     /** Place que prendra encore cette vidéo dans le cloud. */
-    private long needed(Video v, boolean moving) {
-        return v.isInCloud() && !moving ? 0 : CloudCrypto.encryptedSize(Math.max(0, storage.sizeOf(v)));
+    private long needed(Video v) {
+        return v.isInCloud() ? 0 : CloudCrypto.encryptedSize(Math.max(0, storage.sizeOf(v)));
     }
 }

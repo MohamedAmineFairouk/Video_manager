@@ -116,7 +116,7 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
 
   // Vidéos éligibles : assez d'étoiles, et selon le choix archivées / non archivées / toutes.
   // Celles qui ne sont que dans le cloud sont proposées aussi : elles se téléchargent à la création.
-  const usable = useCallback((v) => !v.exported || (includeCloud && isOnlyInCloud(v)), [includeCloud])
+  const usable = useCallback((v) => !v.exported || v.ipad || (includeCloud && isOnlyInCloud(v)), [includeCloud])
   const eligible = useMemo(() => (videos || []).filter((v) => usable(v) && starsOf(v) >= minStars
     && (archived === 'show' || (archived === 'only' ? v.archived : !v.archived))), [videos, minStars, archived, usable])
 
@@ -208,8 +208,8 @@ export default function PlaylistGeneratorModal({ onClose, onCreated, onPlay }) {
   const playNow = () => {
     if (!allPicked.length) return
     if (download) recoverVideos(allPicked)
-    // Les vidéos déjà sur le PC d'abord, le temps que celles du cloud arrivent.
-    onPlay([...allPicked.filter((v) => !v.exported), ...cloudPicked])
+    // Celles du PC et de l'iPad d'abord, le temps que celles du cloud arrivent.
+    onPlay([...allPicked.filter((v) => !isOnlyInCloud(v)), ...cloudPicked])
   }
 
   return createPortal(

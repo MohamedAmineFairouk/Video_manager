@@ -22,6 +22,8 @@ public class AppConfig {
     private Boolean cloudPaused;
     private Long cloudLimit; // octets par seconde
     private Boolean cloudKeepAwake; // garder le PC éveillé en attendant la plage
+    private Boolean syncAuto; // synchro automatique à chaque plage horaire ; null = oui
+    private String syncNight; // début de la dernière plage où elle a été décidée
     private Integer cloudTarget; // compte cloud de destination
     // Répartition d'après la note (voir PlacementService), en Go ; null = valeur par défaut
     private Integer placePcGb;

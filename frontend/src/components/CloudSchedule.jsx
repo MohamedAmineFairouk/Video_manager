@@ -4,9 +4,9 @@ import { toast } from '../toast'
 import CloudTarget, { useTarget } from './CloudTarget'
 
 const MODES = [
-  { value: 'now', icon: '⚡', label: 'Tout de suite', help: 'Les vidéos partent dès que tu les ajoutes.' },
-  { value: 'window', icon: '⏰', label: 'Plage horaire', help: 'Les envois partent et s’arrêtent tout seuls. Un envoi coupé à la fin de la plage reprend au même endroit la fois suivante.' },
-  { value: 'manual', icon: '✋', label: 'Manuel', help: 'Rien ne part tant que tu ne cliques pas sur « Envoyer maintenant ».' },
+  { value: 'now', icon: '⚡', label: 'Tout de suite', help: 'Tout part dès que tu valides.' },
+  { value: 'window', icon: '⏰', label: 'Plage horaire', help: 'Tout part et s’arrête tout seul. Ce qui reste reprend la fois suivante.' },
+  { value: 'manual', icon: '✋', label: 'Manuel', help: 'Rien ne part tant que tu ne cliques pas sur « Lancer maintenant ».' },
 ]
 const MB = 1024 * 1024
 
@@ -29,7 +29,7 @@ function DayBar({ from, to }) {
   const b = minutes(to)
   const parts = a === b ? [[0, 1440]] : a < b ? [[a, b]] : [[a, 1440], [0, b]] // la plage peut passer minuit
   return (
-    <div className="day-bar" role="img" aria-label={`Envois de ${from} à ${to}`}>
+    <div className="day-bar" role="img" aria-label={`Synchro de ${from} à ${to}`}>
       <div className="day-track">
         {parts.map(([x, y]) => <i key={x} style={{ left: `${pct(x)}%`, width: `${pct(y - x)}%` }} />)}
         <span className="day-now" style={{ left: `${pct(now.getHours() * 60 + now.getMinutes())}%` }} title="Maintenant" />
@@ -39,11 +39,10 @@ function DayBar({ from, to }) {
   )
 }
 
-/** Quand les envois vers le cloud peuvent partir, à quelle vitesse et vers quel compte. */
+/** Quand la synchro et les envois vers le cloud peuvent partir, à quelle vitesse et vers quel compte. */
 export default function CloudSchedule({ accounts }) {
   const { queue } = useStorageJob()
-  const drives = accounts.filter((a) => a.kind !== 's3')
-  const target = useTarget(drives, queue?.settings.target ?? 0)
+  const target = useTarget(accounts, queue?.settings.target ?? 0)
   if (!queue) return null
   const s = queue.settings
   const save = async (patch) => {
@@ -56,8 +55,8 @@ export default function CloudSchedule({ accounts }) {
 
   return (
     <div className="st-card">
-      <div className="st-card-title">⏰ Quand envoyer vers le cloud</div>
-      <div className="mode-cards" role="group" aria-label="Départ des envois">
+      <div className="st-card-title">⏰ Heure de la synchro et des envois</div>
+      <div className="mode-cards" role="group" aria-label="Départ de la synchro">
         {MODES.map((m) => (
           <button key={m.value} type="button" className={`mode-card ${s.mode === m.value ? 'active' : ''}`} aria-pressed={s.mode === m.value} onClick={() => save({ mode: m.value })}>
             <span aria-hidden="true">{m.icon}</span><b>{m.label}</b><small>{m.help}</small>
@@ -74,7 +73,7 @@ export default function CloudSchedule({ accounts }) {
         </div>
       )}
       <div className="st-criteria" style={{ marginBottom: 0 }}>
-        <CloudTarget accounts={drives} target={target} label="Google Drive habituel" onChange={(slot) => save({ target: slot || null })} />
+        <CloudTarget accounts={accounts} slot={target} label="Google Drive habituel" onChange={(slot) => save({ target: slot || null })} />
         <div>
           <span className="st-label">Limite de débit</span>
           <label className={`st-num ${s.limit ? 'active' : ''}`} title="Pour garder de la connexion pour le reste. Vide : pas de limite.">
@@ -83,6 +82,12 @@ export default function CloudSchedule({ accounts }) {
           </label>
         </div>
       </div>
+      {s.mode === 'window' && (
+        <label className="st-check" style={{ marginTop: 10 }}>
+          <input type="checkbox" checked={s.auto} onChange={(e) => save({ auto: e.target.checked })} />
+          Synchro automatique : chaque jour à {s.from}, l’application range tout toute seule d’après les notes
+        </label>
+      )}
       {s.mode === 'window' && (
         <label className="st-check" style={{ marginTop: 10 }}>
           <input type="checkbox" checked={s.keepAwake} onChange={(e) => save({ keepAwake: e.target.checked })} />

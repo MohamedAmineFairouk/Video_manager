@@ -24,11 +24,10 @@ const ARCHIVED_TITLES = {
 
 const LOCATIONS = [
   { group: 'cloud', id: 'drive', icon: '☁️', label: 'Google Drive', title: 'vidéos dans un Google Drive' },
-  { group: 'cloud', id: 's3', icon: '📡', label: 'S3', title: 'vidéos dans le S3, lues en streaming' },
   { group: 'cloud', id: 'none', icon: '🔒', label: 'Dans aucun cloud', title: 'vidéos sans copie dans un cloud' },
-  { group: 'ipad', id: 'yes', icon: '📱', label: 'Sur l’iPad', title: 'vidéos copiées sur l’iPad' },
-  { group: 'pc', id: 'yes', icon: '💻', label: 'Sur le PC', title: 'à combiner avec Drive ou S3 pour voir celles qui sont aux deux endroits' },
-  { group: 'pc', id: 'no', icon: '📤', label: 'Pas sur le PC', title: 'à combiner avec Drive ou S3 pour voir celles qui ne sont que là' },
+  { group: 'ipad', id: 'yes', icon: '📱', label: 'Sur l’iPad', title: 'à combiner avec Drive pour voir celles qui ont une copie de secours' },
+  { group: 'pc', id: 'yes', icon: '💻', label: 'Sur le PC', title: 'à combiner avec Drive pour voir celles qui sont aux deux endroits' },
+  { group: 'pc', id: 'no', icon: '📤', label: 'Pas sur le PC', title: 'à combiner avec Drive pour voir celles qui ne sont que là' },
 ]
 
 function countByStars(videos) {
@@ -62,7 +61,7 @@ function AnimatedNumber({ value }) {
 // Panneau de filtres de la sidebar, piloté par useVideoFilters (même style que le régulateur de son).
 // `extraSortOptions` ajoute des tris en tête de liste (ex. ordre de la playlist) ;
 // `showArchivedToggle` masque le bouton 📦 (le filtre garde alors sa valeur par défaut).
-export default function VideoFilterPanel({ filters, creators, tags, extraSortOptions = [], showArchivedToggle = true }) {
+export default function VideoFilterPanel({ filters, creators, tags, extraSortOptions = [], showArchivedToggle = true, onUnarchiveAll }) {
   const {
     videos, filtered, activeCount, canReset,
     sort, setSort, creatorFilter, setCreatorFilter, creatorMatch, setCreatorMatch, creatorCounts, creatorExtraOptions,
@@ -70,6 +69,7 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
     archivedFilter, cycleArchivedFilter, locationFilter, setLocationFilter, locationCounts, resetFilters,
   } = filters
   const [resetTurns, setResetTurns] = useState(0)
+  const archivedCount = onUnarchiveAll ? videos.filter((v) => v.archived).length : 0
 
   const totals = useMemo(() => countByStars(videos), [videos])
   const visible = useMemo(() => countByStars(filtered), [filtered])
@@ -213,6 +213,13 @@ export default function VideoFilterPanel({ filters, creators, tags, extraSortOpt
             <span className="fp-toggle-icon">📦</span>
             <span className="fp-toggle-label">Archivées</span>
             <span key={archivedFilter} className="fp-toggle-state">{ARCHIVED_LABELS[archivedFilter]}</span>
+          </button>
+        )}
+        {archivedCount > 0 && (
+          <button type="button" className="fp-toggle" title="Remettre toutes les vidéos archivées dans la bibliothèque" onClick={onUnarchiveAll}>
+            <span className="fp-toggle-icon">📤</span>
+            <span className="fp-toggle-label">Tout désarchiver</span>
+            <span className="fp-toggle-state">{archivedCount}</span>
           </button>
         )}
       </div>

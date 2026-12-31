@@ -3,7 +3,7 @@ import { api, thumbnailUrl } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { formatDuration, levelToFilledStars } from '../utils'
 import { toast } from '../toast'
-import { NoteBadge } from './VideoCard'
+import { NoteBadge, PlaceIcons } from './VideoCard'
 
 const MAX_RESULTS = 60
 const MAX_TAGS = 10
@@ -100,7 +100,7 @@ export default function QueueSearch({ onClose }) {
                   <NoteBadge note={v.note} />
                   <span className="up-next-stars">{'★'.repeat(levelToFilledStars(v.sourceIndex))}</span>
                   {v.archived && <span title="Archivée">📦</span>}
-                  {v.exported && <span className="exported-badge" title={v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée dès que tu l’ajoutes' : 'Sur l’iPad : lue directement quand son partage est ouvert'}>{v.streamable ? '📡 S3' : v.cloud ? '☁ Drive' : '📱 iPad'}</span>}
+                  <PlaceIcons video={v} />
                   {aheadIds.has(v.id) && <span className="queue-search-in">✓ Dans la liste</span>}
                 </div>
                 {v.tags?.length > 0 && (

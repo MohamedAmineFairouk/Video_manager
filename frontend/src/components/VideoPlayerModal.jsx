@@ -66,6 +66,14 @@ function EditableEntityField({ icon, tooltip, items, editing, onToggleEdit, badg
   )
 }
 
+// Ce que la suppression efface vraiment, et ce qui se récupère.
+function deleteDetail(video, isAway) {
+  const from = [!isAway && 'du PC', video.ipad && 'de l’iPad', video.cloud && 'de Drive'].filter(Boolean)
+  if (!from.length) return ''
+  const back = [!isAway && 'dans a_supprimer', video.cloud && 'pendant 30 jours dans la corbeille de Google Drive'].filter(Boolean)
+  return ` Elle sera effacée ${from.join(', ')}. ${back.length ? `Récupérable ${back.join(' et ')}.` : '⚠ C’est sa seule copie : impossible de la récupérer ensuite.'}`
+}
+
 export default function VideoPlayerModal() {
   const { queue, index, isOpen, minimized, setMinimized, playlistInfo, closePlayer, goTo, removeFromQueue, moveInQueue, applyVideoUpdate, applyVideoDeleted, waitingIds, loadingIds, ipadState, checkIpad } = usePlayer()
   const [dragFrom, setDragFrom] = useState(null)
@@ -98,7 +106,7 @@ export default function VideoPlayerModal() {
   const isAway = !!video?.exported && reintegration !== 'done' // plus sur ce PC
   const onIpad = isAway && isReadOnIpad(video) // lue sur l'iPad si son partage est ouvert
   const ipadCheck = onIpad ? ipadState[video.id] : null
-  const isExported = isAway && !video.streamable && ipadCheck !== 'ready' // rien à lire pour le moment
+  const isExported = isAway && ipadCheck !== 'ready' // rien à lire pour le moment
   // L'iPad s'est mis en veille pendant la lecture : on reprendra au même endroit.
   const resumeRef = useRef(null) // { id, time }
   const onReadError = () => {
@@ -512,7 +520,7 @@ export default function VideoPlayerModal() {
       await new Promise((resolve) => setTimeout(resolve, 150))
       await api.get(`/videos/delete?id=${video.id}`)
       setConfirmDeleteOpen(false)
-      toast.success('Vidéo supprimée', { icon: '🗑️', detail: video.title || undefined })
+      toast.success('Vidéo supprimée', { icon: '🗑️', detail: video.ipad ? 'Effacée aussi de l’iPad dès qu’il répond' : video.title || undefined })
       applyVideoDeleted(video.id)
     } catch (e) {
       setDeleteError(e.message || 'La suppression a échoué.')
@@ -593,7 +601,7 @@ export default function VideoPlayerModal() {
                   <span className="up-next-stars">{'★'.repeat(levelToFilledStars(v.sourceIndex))}</span>
                   <span>{v.viewCount || 0} vue{(v.viewCount || 0) > 1 ? 's' : ''}</span>
                   {v.archived && <span title="Archivée">📦</span>}
-                  {v.exported && <span title={isComing(v) ? 'En téléchargement depuis le cloud' : v.streamable ? 'Lue directement depuis le cloud' : 'Pas sur ce PC'}>{isComing(v) ? '⏳' : v.streamable ? '📡' : v.cloud ? '☁' : '📱'}</span>}
+                  {v.exported && <span title={isComing(v) ? 'En téléchargement depuis le cloud' : 'Pas sur ce PC'}>{isComing(v) ? '⏳' : v.ipad ? '📱' : '☁'}</span>}
                 </div>
                 {v.tags?.length > 0 && (
                   <div className="up-next-meta up-next-tags-line" title={v.tags.join(', ')}>
@@ -748,7 +756,7 @@ export default function VideoPlayerModal() {
                     {showPlaylistPopover && (
                       <AddToPlaylistPopover videoId={video.id} anchorRef={playlistBtnRef} onClose={() => setShowPlaylistPopover(false)} />
                     )}
-                    {(!isAway || video.cloud) && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title={!video.cloud ? 'Envoyer dans le cloud' : video.streamable ? 'Changer de place : Drive, S3, PC' : 'Passer en streaming (S3), avec ou sans copie sur le PC'} onClick={() => setExportOpen(true)}>📤</button>}
+                    {!isAway && <button className="yt-btn yt-btn-icon hide-in-fullscreen" title={video.cloud ? 'Retirer du PC : elle reste dans le Drive' : 'Envoyer dans le Drive'} onClick={() => setExportOpen(true)}>📤</button>}
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Montage : couper, assembler avec d'autres vidéos, fondus, remplacer le fichier" onClick={openEditor}>🎬</button>
                     <button className="yt-btn yt-btn-icon hide-in-fullscreen" title="Supprimer" onClick={() => { setDeleteError(''); setConfirmDeleteOpen(true) }}>🗑️</button>
                     {isFullscreenActive && (
@@ -978,7 +986,7 @@ export default function VideoPlayerModal() {
 
       <ConfirmModal
         open={confirmDeleteOpen}
-        text={`Voulez-vous vraiment supprimer "${video.title || 'cette vidéo'}" ?${isAway && video.cloud ? ' Elle n’existe plus que dans le cloud : récupérable 30 jours dans la corbeille de Google Drive, perdue tout de suite si elle est dans un compte S3.' : ''}`}
+        text={`Voulez-vous vraiment supprimer "${video.title || 'cette vidéo'}" ?${deleteDetail(video, isAway)}`}
         error={deleteError}
         busy={deleting}
         onConfirm={confirmDelete}

@@ -1,6 +1,5 @@
 import { formatBytes, levelToFilledStars } from '../utils'
 import { CountUp, Ring } from './Dash'
-import FreeTier, { go } from './FreeTier'
 
 export function Stars({ level }) {
   const n = levelToFilledStars(level)
@@ -47,37 +46,19 @@ export function DiskGauge({ title, icon, disk, segments, note }) {
   )
 }
 
-/** Un compte cloud : sa jauge, ou seulement ce qui est utilisé et son coût s'il n'a pas de limite. */
-export function CloudGauge({ account: a, title, note }) {
-  const icon = a.kind === 's3' ? '📡' : '☁'
-  if (a.limit > 0) {
-    return (
-      <DiskGauge
-        title={title} icon={icon} note={<><FreeTier account={a} />{note}</>}
-        disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
-        segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
-      />
-    )
-  }
+/** Un compte Google Drive : sa jauge. */
+export function CloudGauge({ account: a, title }) {
   return (
-    <div className="st-disk">
-      <div className="st-disk-head">
-        <span className="st-disk-icon">{icon}</span>
-        <div>
-          <b>{title}</b>
-          <span className="st-muted">{a.label} · sans limite</span>
-        </div>
-        <span className="st-disk-free"><b><CountUp value={a.used} format={(n) => (n < 1e9 ? formatBytes(n) : go(n))} /></b> utilisés</span>
-      </div>
-      <FreeTier account={a} />
-      {note}
-    </div>
+    <DiskGauge
+      title={title} icon="☁"
+      disk={{ root: a.label, total: a.limit, free: Math.max(0, a.limit - a.used) }}
+      segments={[{ key: 'exp', label: 'Vidéos envoyées', bytes: a.bytes, cls: 'exp' }]}
+    />
   )
 }
 
 const JOB_TITLES = {
   'cloud-remove': '🗑 Suppression du cloud',
-  'ipad-only': '📱 Gardées seulement sur l’iPad',
 }
 
 export function JobBanner({ job }) {

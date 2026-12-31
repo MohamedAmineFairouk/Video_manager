@@ -5,9 +5,7 @@ import { toast } from '../toast'
 import ConfirmModal from './ConfirmModal'
 import { leastLoaded } from './CloudTarget'
 import { Ring } from './Dash'
-import FreeTier from './FreeTier'
 import PinInput from './PinInput'
-import S3Form from './S3Form'
 import { formatBytes } from '../utils'
 
 function Step({ n, done, active, title, children }) {
@@ -70,19 +68,18 @@ function KeyBackup({ onSaved }) {
   )
 }
 
-/** Mise en place du cloud (Google Drive ou S3), étape par étape, puis état des comptes. */
+/** Mise en place du cloud (Google Drive), étape par étape, puis état des comptes. */
 export default function CloudCard({ status, onStatus, onRefresh }) {
   const [waiting, setWaiting] = useState(null) // comptes qui marchaient déjà quand la connexion a été demandée
   const [showKey, setShowKey] = useState(false)
   const [askDisconnect, setAskDisconnect] = useState(null) // compte à déconnecter
-  const [s3, setS3] = useState(null) // formulaire S3 ouvert : {} pour un compte de plus, { account } pour en modifier un
   const refreshRef = useRef(onRefresh)
   refreshRef.current = onRefresh
 
   // Pendant l'autorisation (autre onglet), on guette la connexion.
   useEffect(() => {
     if (!waiting) return undefined
-    const added = status?.accounts?.find((a) => a.kind === 'google' && a.connected && !a.error && !waiting.includes(a.slot))
+    const added = status?.accounts?.find((a) => a.connected && !a.error && !waiting.includes(a.slot))
     if (added) { setWaiting(null); watchStorageJob(); toast.success('Google Drive connecté', { icon: '☁️', detail: added.label }); return undefined }
     const id = setInterval(() => refreshRef.current(), 2000)
     const stop = setTimeout(() => setWaiting(null), 15 * 60000)
@@ -103,14 +100,6 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
     }
   }
 
-  const reconnect = (a) => (a.kind === 's3' ? setS3({ account: a }) : connect(a.slot))
-
-  const savedS3 = (next, form) => {
-    toast.success(s3.account ? 'Compte S3 enregistré' : 'Compte S3 connecté', { icon: '☁️', detail: form.name || form.bucket })
-    setS3(null)
-    watchStorageJob()
-    onStatus(next)
-  }
 
   const disconnect = async () => {
     setAskDisconnect(null)
@@ -120,7 +109,7 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
   if (!status) return null
   const { hasClient, connected, keySaved, keyMissing, accounts } = status
   const ready = connected && keySaved && !keyMissing
-  const lightest = accounts.filter((a) => a.kind !== 's3' && a.connected && !a.error).length > 1 ? leastLoaded(accounts) : null
+  const lightest = accounts.filter((a) => a.connected && !a.error).length > 1 ? leastLoaded(accounts) : null
 
   return (
     <div className="st-card">
@@ -130,7 +119,6 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
         {connected && (
           <span className="cl-row-actions cl-add">
             {hasClient && <button type="button" className="st-link" onClick={() => connect()}>{waiting ? 'En attente de Google… (rouvrir)' : '＋ Google Drive'}</button>}
-            <button type="button" className="st-link" onClick={() => setS3({})}>＋ S3</button>
           </span>
         )}
       </div>
@@ -140,38 +128,32 @@ export default function CloudCard({ status, onStatus, onRefresh }) {
         <div className="cl-accounts">
           {accounts.map((a) => (
             <div key={a.slot} className={`cl-account ${a.error || !a.connected ? 'off' : ''}`}>
-              {a.limit > 0 ? <Ring pct={(a.used / a.limit) * 100} level={a.used / a.limit > 0.9 ? 'danger' : a.used / a.limit > 0.75 ? 'warn' : ''} size={54} /> : <span className="dash-tile-icon" aria-hidden="true">{a.kind === 's3' ? '📡' : '☁'}</span>}
+              {a.limit > 0 ? <Ring pct={(a.used / a.limit) * 100} level={a.used / a.limit > 0.9 ? 'danger' : a.used / a.limit > 0.75 ? 'warn' : ''} size={54} /> : <span className="dash-tile-icon" aria-hidden="true">☁</span>}
               <div>
-                <b className="st-ellipsis">{a.label}{a.kind === 's3' && <span className="st-loc cloud cl-lightest">📡 S3 · streaming</span>}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
+                <b className="st-ellipsis">{a.label}{a === lightest && <span className="st-loc ok cl-lightest">⚖ le moins chargé</span>}</b>
                 <small className="st-muted">
                   {a.videos} vidéo{a.videos > 1 ? 's' : ''} · {formatBytes(a.bytes)}
                   {a.limit > 0 && ` · ${formatBytes(Math.max(0, a.limit - a.used))} libres sur ${formatBytes(a.limit)}`}
-                  {a.kind === 's3' && !(a.limit > 0) && ' · sans limite'}
                 </small>
-                <FreeTier account={a} />
                 {(a.error || !a.connected) && <small className="cl-error">{a.error || 'Déconnecté : reconnecte-le pour récupérer ses vidéos'}</small>}
               </div>
-              {(a.error || !a.connected) && <button type="button" className="btn st-btn" onClick={() => reconnect(a)}>Reconnecter</button>}
-              {a.kind === 's3' && a.connected && !a.error && <button type="button" className="st-link" onClick={() => setS3({ account: a })}>Modifier</button>}
+              {(a.error || !a.connected) && <button type="button" className="btn st-btn" onClick={() => connect(a.slot)}>Reconnecter</button>}
               {a.connected && <button type="button" className="st-link" onClick={() => setAskDisconnect(a)}>Déconnecter</button>}
             </div>
           ))}
         </div>
       )}
 
-      {s3 && <S3Form key={s3.account?.slot ?? 'new'} account={s3.account} onSaved={savedS3} onClose={() => setS3(null)} />}
-
       {ready ? (
         <>
           <p className="st-muted" style={{ margin: 0 }}>
-            Les vidéos sont chiffrées sur ce PC avant l’envoi. Chaque vidéo va dans <b>un seul cloud</b>, celui que tu choisis : <b>☁ Drive</b> (à télécharger pour la regarder) ou <b>📡 S3</b> (lue directement). À toi de dire si elle reste aussi sur le PC.{' '}
+            Les vidéos sont chiffrées sur ce PC avant l’envoi. Chaque vidéo va dans <b>un seul Drive</b> et se télécharge pour être regardée. À toi de dire si elle reste aussi sur le PC.{' '}
             <button type="button" className="cl-inline" onClick={() => setShowKey((s) => !s)}>🔑 Sauvegarder la clé à nouveau</button>
           </p>
           {showKey && <KeyBackup onSaved={(s) => { setShowKey(false); onStatus(s) }} />}
         </>
       ) : !keyMissing && (
         <div className="cl-steps">
-          {!connected && !s3 && <p className="st-muted" style={{ margin: 0 }}>Suis les étapes pour Google Drive, ou <button type="button" className="cl-inline" onClick={() => setS3({})}>connecte un espace S3</button> (AWS, Cloudflare R2, Backblaze B2…).</p>}
           <Step n={1} done={hasClient || connected} active={!hasClient && !connected} title="Créer l’accès dans Google Cloud (une seule fois)">
             <ol className="cl-guide">
               <li>Avec ton compte Google dédié, ouvre <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">Google Cloud</a> et crée un projet.</li>

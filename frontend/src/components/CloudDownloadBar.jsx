@@ -13,7 +13,7 @@ import { formatBytes } from '../utils'
 export default function CloudDownloadBar({ videos, playlistId }) {
   const { job, queue } = useStorageJob()
   const [sizes, setSizes] = useState({})
-  const targets = useMemo(() => videos.filter((v) => isOnlyInCloud(v) && !v.streamable), [videos]) // un S3 se lit sans télécharger
+  const targets = useMemo(() => videos.filter((v) => isOnlyInCloud(v)), [videos])
   const temporary = useMemo(() => videos.filter((v) => v.temporary && !v.exported), [videos])
   const downloading = job?.kind === 'reintegrate'
 

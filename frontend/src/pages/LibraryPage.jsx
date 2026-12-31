@@ -8,10 +8,12 @@ import Pagination from '../components/Pagination'
 import VideoFilterPanel from '../components/VideoFilterPanel'
 import SelectionAccordion from '../components/SelectionAccordion'
 import BulkSelectionToolbar from '../components/BulkSelectionToolbar'
+import ConfirmModal from '../components/ConfirmModal'
 import useVideoFilters from '../hooks/useVideoFilters'
 import { api } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { useViewPreferences } from '../context/ViewPreferencesContext'
+import { toast } from '../toast'
 
 export default function LibraryPage() {
   const [videos, setVideos] = useState([])
@@ -24,6 +26,7 @@ export default function LibraryPage() {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(50)
   const [selected, setSelected] = useState(new Set())
+  const [unarchiving, setUnarchiving] = useState(false) // confirmation demandée
 
   const { playFromList, addToQueue, playNext } = usePlayer()
   const { viewMode, gridSize } = useViewPreferences()
@@ -75,6 +78,18 @@ export default function LibraryPage() {
     })
   }
 
+  const unarchiveAll = async () => {
+    setUnarchiving(false)
+    const ids = videos.filter((v) => v.archived).map((v) => v.id)
+    try {
+      await api.post('/videos/archive/set?archived=false', ids)
+      setVideos((prev) => prev.map((v) => (v.archived ? { ...v, archived: false } : v)))
+      toast.success(`${ids.length} vidéo${ids.length > 1 ? 's' : ''} désarchivée${ids.length > 1 ? 's' : ''}`, { icon: '📤' })
+    } catch (e) {
+      toast.error(e.message || 'Opération impossible')
+    }
+  }
+
   const toggleSelect = (id) => {
     setSelected((prev) => {
       const next = new Set(prev)
@@ -86,7 +101,7 @@ export default function LibraryPage() {
   return (
     <div className="app">
       <Sidebar>
-        <VideoFilterPanel filters={filters} creators={creators} tags={tags} />
+        <VideoFilterPanel filters={filters} creators={creators} tags={tags} onUnarchiveAll={() => setUnarchiving(true)} />
 
         {status && <div className="status">{status}</div>}
 
@@ -165,6 +180,14 @@ export default function LibraryPage() {
         setSelected={setSelected}
         onArchived={(ids, archived) => setVideos((prev) => prev.map((v) => (ids.has(v.id) ? { ...v, archived } : v)))}
         onStatus={setStatus}
+      />
+      <ConfirmModal
+        open={unarchiving}
+        title="Tout désarchiver"
+        confirmLabel="Désarchiver"
+        text="Remettre toutes les vidéos archivées dans la bibliothèque ?"
+        onConfirm={unarchiveAll}
+        onCancel={() => setUnarchiving(false)}
       />
     </div>
   )

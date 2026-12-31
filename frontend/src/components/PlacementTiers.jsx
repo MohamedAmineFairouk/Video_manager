@@ -1,9 +1,8 @@
 import { useState } from 'react'
 import { api } from '../api/client'
 import { toast } from '../toast'
-import { formatNote } from '../utils'
+import { formatNote, go } from '../utils'
 import { CountUp } from './Dash'
-import { go } from './FreeTier'
 
 export const TIERS = {
   pc: { icon: '💻', name: 'PC', title: 'Les meilleures' },
@@ -12,7 +11,7 @@ export const TIERS = {
 }
 
 /** Les trois places, ce que chacune doit contenir et ce qui y est déjà. Un clic filtre le tableau. */
-export default function PlacementTiers({ plan, tier, onTier, onPlan }) {
+export default function PlacementTiers({ plan, tier, onTier, onPlan, onLimits }) {
   const [editing, setEditing] = useState(null) // { pc, ipad } en cours de saisie
 
   const save = async (e) => {
@@ -20,6 +19,8 @@ export default function PlacementTiers({ plan, tier, onTier, onPlan }) {
     try {
       onPlan(await api.post('/placement/limits', { pc: Number(editing.pc), ipad: Number(editing.ipad) }))
       setEditing(null)
+      onLimits()
+      toast.success('Tailles enregistrées', { icon: '📐', detail: 'La liste de déplacements a été recalculée' })
     } catch (err) {
       toast.error(err.message || 'Tailles non enregistrées')
     }

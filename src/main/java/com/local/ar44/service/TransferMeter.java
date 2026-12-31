@@ -145,12 +145,14 @@ public class TransferMeter {
         }
     }
 
-    /** Débit habituel en réception depuis ce compte (7 derniers jours, sinon depuis le début) ; 0 s'il n'a jamais servi. */
-    long usualDown(int account) {
+    long usualDown(int account) { return usual(false, account); }
+
+    /** Débit habituel avec ce compte (7 derniers jours, sinon depuis le début) ; 0 s'il n'a jamais servi. */
+    long usual(boolean upload, int account) {
         LocalDateTime recent = LocalDateTime.now().minusDays(7);
         Total last = new Total(), all = new Total();
         for (CloudTransferStat s : stats.findAll()) {
-            if (s.isUpload() || s.getAccount() != account) continue;
+            if (s.isUpload() != upload || s.getAccount() != account) continue;
             all.add(s);
             if (s.getHourAt().isAfter(recent)) last.add(s);
         }
@@ -184,21 +186,19 @@ public class TransferMeter {
         Arrays.setAll(hours, i -> new Total[]{new Total(), new Total()});
         Arrays.setAll(days, i -> new Total[]{new Total(), new Total()});
         Map<Integer, Total[]> accounts = new TreeMap<>();
-        Map<Integer, Long> month = new HashMap<>(); // reçu de chaque compte depuis le 1er du mois
         for (CloudTransferStat s : stats.findAll()) {
             int way = s.isUpload() ? 0 : 1;
             LocalDate day = s.getHourAt().toLocalDate();
             all[way].add(s);
             accounts.computeIfAbsent(s.getAccount(), k -> new Total[]{new Total(), new Total()})[way].add(s);
             if (day.equals(today)) now[way].add(s);
-            if (way == 1 && !day.isBefore(today.withDayOfMonth(1))) month.merge(s.getAccount(), s.getBytes(), Long::sum);
             hours[s.getHourAt().getHour()][way].add(s);
             if (!day.isBefore(first) && !day.isAfter(today)) days[(int) ChronoUnit.DAYS.between(first, day)][way].add(s);
         }
         List<Map<String, Object>> byDay = new ArrayList<>(), byHour = new ArrayList<>(), byAccount = new ArrayList<>();
         for (int i = 0; i < 30; i++) byDay.add(Map.of("date", first.plusDays(i).toString(), "up", days[i][0].bytes, "down", days[i][1].bytes));
         for (int h = 0; h < 24; h++) byHour.add(Map.of("hour", h, "up", hours[h][0].speed(), "down", hours[h][1].speed()));
-        accounts.forEach((slot, t) -> byAccount.add(Map.of("slot", slot, "up", t[0].toMap(), "down", t[1].toMap(), "monthDown", month.getOrDefault(slot, 0L))));
+        accounts.forEach((slot, t) -> byAccount.add(Map.of("slot", slot, "up", t[0].toMap(), "down", t[1].toMap())));
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("up", all[0].toMap());
         m.put("down", all[1].toMap());

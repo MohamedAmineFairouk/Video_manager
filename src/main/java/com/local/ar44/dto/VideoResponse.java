@@ -19,7 +19,6 @@ public class VideoResponse {
     private String comment;
     private Boolean exported;
     private Boolean cloud; // copie à jour dans le cloud
-    private Boolean streamable; // lisible directement depuis le cloud, sans la télécharger d'abord
     private Boolean ipad; // copiée sur l'iPad
     private Boolean temporary; // sur ce PC le temps d'une playlist (voir TempDownload)
     private java.time.LocalDateTime lastWatchedAt;

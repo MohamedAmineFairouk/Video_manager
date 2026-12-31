@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -304,21 +305,6 @@ public class StorageService {
         return j;
     }
 
-    /**
-     * Ne garde ces vidéos que sur l'iPad : le fichier du PC part dans a_supprimer et la copie du cloud est retirée.
-     * Seulement pour celles que l'utilisateur a déclarées sur l'iPad.
-     */
-    public synchronized StorageJob startIpadOnly(List<Long> ids) {
-        ensureIdle();
-        List<Video> videos = videoRepository.findAllById(ids);
-        if (videos.isEmpty()) throw new IllegalArgumentException("Aucune vidéo.");
-        if (!videos.stream().allMatch(Video::isOnIpad)) throw new IllegalArgumentException("Une de ces vidéos n'est pas sur l'iPad : rien n'a été retiré.");
-        StorageJob j = new StorageJob("ipad-only", videos.size(), 0);
-        job = j;
-        submit(j, () -> runIpadOnly(j, videos));
-        return j;
-    }
-
     /** Supprime la copie du cloud, seulement si la vidéo existe ailleurs (ce PC ou disque d'export). */
     public synchronized StorageJob startCloudRemove(List<Long> ids) {
         ensureIdle();
@@ -435,28 +421,6 @@ public class StorageService {
         discardCloudFile(previousAccount, previous); // ancienne version, remplacée
     }
 
-    /** Avant de changer de cloud : le fichier est sur ce PC (récupéré s'il le faut) et identique à la copie qui sera supprimée. */
-    void fetchToMove(Video v, StorageJob j, Runnable check) throws Exception {
-        if (!hasLocalFile(v)) {
-            if (!drives.of(v).isConnected()) throw new IOException("elle est dans " + drives.of(v).label() + ", qui n'est pas connecté");
-            downloadFromCloud(v, videosDir.resolve(v.getFileName()), j, check);
-        } else if (!sha256(videosDir.resolve(v.getFileName())).equals(v.getCloudSha256())) {
-            throw new IOException("le fichier du PC est différent de celui du cloud (abîmé ?) : rien n'a été déplacé");
-        }
-    }
-
-    /** Déplacement abandonné : le fichier récupéré exprès repart du PC, sa copie du cloud n'a pas bougé. */
-    void dropFetched(Long id) {
-        Video v = videoRepository.findById(id).orElse(null);
-        if (v == null || !Boolean.TRUE.equals(v.getExported()) || !v.isInCloud() || !hasLocalFile(v)) return;
-        try {
-            Path file = videosDir.resolve(v.getFileName());
-            if (sha256(file).equals(v.getCloudSha256())) Files.delete(file);
-        } catch (Exception e) {
-            log.warn("[CLOUD] Fichier récupéré de {} non supprimé du PC : {}", id, e.getMessage());
-        }
-    }
-
     /** L'envoi laisse passer autre chose, ou attend son heure ; il reprendra au même endroit. */
     static class PausedException extends RuntimeException {}
 
@@ -544,17 +508,8 @@ public class StorageService {
             Video v = videoRepository.findById(asked.getId()).orElse(asked);
             j.current = v.getTitle();
             try {
-                if (v.getCloudFileId() == null) throw new IOException("elle n'est plus dans le cloud");
-                checkOtherCopy(v);
-                drives.of(v).delete(v.getCloudFileId());
-                Video fresh = videoRepository.findById(v.getId()).orElse(null);
-                if (fresh != null) {
-                    forgetCloud(fresh);
-                    videoRepository.save(fresh);
-                }
-                tempDownloads.deleteByVideoId(v.getId()); // plus que sur le PC : elle y reste
+                removeCloud(v);
                 j.ok++;
-                log.warn("[CLOUD] Vidéo {} supprimée du cloud", v.getId());
             } catch (Exception e) {
                 j.errors.add(v.getTitle() + " : " + e.getMessage());
                 log.warn("[CLOUD] Vidéo {} non supprimée du cloud : {}", v.getId(), e.getMessage());
@@ -564,48 +519,85 @@ public class StorageService {
         j.finish();
     }
 
-    private void runIpadOnly(StorageJob j, List<Video> videos) {
-        for (Video asked : videos) {
-            Video v = videoRepository.findById(asked.getId()).orElse(asked);
-            j.current = v.getTitle();
-            try {
-                if (!v.isOnIpad()) throw new IOException("elle n'est plus sur l'iPad");
-                long size = Math.max(0, hasLocalFile(v) ? Files.size(videosDir.resolve(v.getFileName())) : v.isInCloud() ? v.getCloudSize() : sizeOf(v));
-                if (hasLocalFile(v)) {
-                    trash.moveToTrash(videosDir.resolve(v.getFileName()), v.getId(), "Vidéo gardée sur l'iPad");
-                    if (hasLocalFile(v)) throw new IOException("son fichier est utilisé (vidéo en cours de lecture ?)");
-                }
-                String cloudId = v.getCloudFileId();
-                int account = v.cloudSlot();
-                forgetCloud(v);
-                v.setExported(true);
-                v.setExportedAt(LocalDateTime.now());
-                v.setExportedSize(size);
-                v.setExportedTo(IPAD);
-                videoRepository.save(v);
-                tempDownloads.deleteByVideoId(v.getId());
-                discardCloudFile(account, cloudId);
-                j.ok++;
-                log.warn("[STORAGE] Vidéo {} gardée seulement sur l'iPad", v.getId());
-            } catch (Exception e) {
-                j.errors.add(v.getTitle() + " : " + e.getMessage());
-                log.warn("[STORAGE] Vidéo {} non retirée : {}", v.getId(), e.getMessage());
-            }
-            j.done++;
+    /** Supprime la copie du cloud d'une vidéo dont le fichier du PC est intact. */
+    void removeCloud(Video v) throws Exception {
+        if (v.getCloudFileId() == null) throw new IOException("elle n'est plus dans le cloud");
+        checkOtherCopy(v);
+        drives.of(v).delete(v.getCloudFileId());
+        Video fresh = videoRepository.findById(v.getId()).orElse(null);
+        if (fresh != null) {
+            forgetCloud(fresh);
+            videoRepository.save(fresh);
         }
-        j.finish();
+        tempDownloads.deleteByVideoId(v.getId()); // plus que sur le PC : elle y reste
+        log.warn("[CLOUD] Vidéo {} supprimée du cloud", v.getId());
+    }
+
+    /**
+     * Ne garde cette vidéo que sur l'iPad : le fichier du PC part dans a_supprimer et la copie du cloud est retirée.
+     * L'appelant vient de comparer en entier le fichier du PC et celui de l'iPad.
+     */
+    void keepOnlyOnIpad(Video v) throws IOException {
+        if (!v.isOnIpad()) throw new IOException("elle n'est plus sur l'iPad");
+        Path file = videosDir.resolve(v.getFileName());
+        long size = Files.size(file);
+        trash.moveToTrash(file, v.getId(), "Vidéo gardée sur l'iPad");
+        if (hasLocalFile(v)) throw new IOException("son fichier est utilisé (vidéo en cours de lecture ?)");
+        String cloudId = v.getCloudFileId();
+        int account = v.cloudSlot();
+        forgetCloud(v);
+        v.setExported(true);
+        v.setExportedAt(LocalDateTime.now());
+        v.setExportedSize(size);
+        v.setExportedTo(IPAD);
+        videoRepository.save(v);
+        tempDownloads.deleteByVideoId(v.getId());
+        discardCloudFile(account, cloudId);
+        log.warn("[STORAGE] Vidéo {} gardée seulement sur l'iPad", v.getId());
+    }
+
+    /** Rapporte une vidéo du cloud : elle reste sur le PC, sa copie du cloud est gardée. */
+    void bringFromCloud(Video v, StorageJob j, Runnable check) throws Exception {
+        downloadFromCloud(v, videosDir.resolve(v.getFileName()), j, check);
+        markLocal(v);
+        tempDownloads.deleteByVideoId(v.getId());
+    }
+
+    /** Contenu en clair du fichier du PC. */
+    InputStream openPlain(Video v) throws IOException {
+        return new FilterInputStream(Files.newInputStream(videosDir.resolve(v.getFileName()))) {
+            private long pos;
+
+            @Override
+            public int read(byte[] b, int off, int len) throws IOException {
+                int n = super.read(b, off, len);
+                if (n > 0) {
+                    obfuscation.transform(b, off, n, pos);
+                    pos += n;
+                }
+                return n;
+            }
+
+            @Override
+            public int read() throws IOException {
+                byte[] one = new byte[1];
+                return read(one, 0, 1) < 0 ? -1 : one[0] & 0xff;
+            }
+        };
     }
 
     /**
      * Le fichier d'une vidéo gardée seulement sur l'iPad revient sur le PC. Il en était sorti par l'application :
      * il doit avoir exactement la même taille.
      */
-    public synchronized void restoreFromIpad(Long id, InputStream plain) throws IOException {
+    void restoreFromIpad(Long id, InputStream plain) throws IOException {
         Video v = videoRepository.findById(id).orElseThrow(() -> new IllegalArgumentException("Vidéo inconnue."));
         if (!v.isOnIpad() || v.isInCloud() || !Boolean.TRUE.equals(v.getExported()) || hasLocalFile(v)) {
             throw new IllegalArgumentException("Cette vidéo n'est pas seulement sur l'iPad.");
         }
         Files.createDirectories(videosDir);
+        long free = Files.getFileStore(videosDir).getUsableSpace(), size = Math.max(0, sizeOf(v));
+        if (free < size + 200L * 1024 * 1024) throw new IOException("pas assez de place sur le disque (" + human(free) + " libres)");
         Path target = videosDir.resolve(v.getFileName());
         Path part = target.resolveSibling(target.getFileName() + ".part");
         try {

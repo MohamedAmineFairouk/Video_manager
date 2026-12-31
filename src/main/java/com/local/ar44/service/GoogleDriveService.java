@@ -59,9 +59,6 @@ public class GoogleDriveService extends CloudAccount {
 
     public Path dir() { return dir; }
 
-    @Override
-    public String kind() { return "google"; }
-
     private Path emailFile() { return dir.resolve("google_compte_" + slot + ".txt"); }
 
     /** Adresse du compte, même déconnecté ; null si elle n'a jamais été lue. */

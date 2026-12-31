@@ -154,20 +154,6 @@ public final class CloudCrypto {
         public byte[] md5() { return md5.digest(); }
     }
 
-    /** Position du bloc dans le fichier chiffré. */
-    static long blockStart(long index) { return HEADER + index * (CHUNK + TAG); }
-
-    /** Un seul bloc, pour lire au milieu du fichier. Échoue s'il a été altéré. */
-    static byte[] decryptBlock(byte[] header, byte[] key, long size, long index, byte[] block) throws IOException {
-        SecretKeySpec fileKey = fileKey(header, key);
-        if (ByteBuffer.wrap(header, 44, 8).getLong() != size) throw new IOException("fichier du cloud illisible");
-        try {
-            return cipher(Cipher.DECRYPT_MODE, fileKey, index, index == chunks(size) - 1, header).doFinal(block);
-        } catch (GeneralSecurityException e) {
-            throw new IOException("fichier du cloud altéré (contrôle du chiffrement échoué)", e);
-        }
-    }
-
     private static SecretKeySpec fileKey(byte[] header, byte[] key) throws IOException {
         if (header.length != HEADER || !Arrays.equals(Arrays.copyOf(header, 8), MAGIC)) throw new IOException("fichier du cloud illisible");
         if (!Arrays.equals(Arrays.copyOfRange(header, 8, 12), fingerprint(key))) {

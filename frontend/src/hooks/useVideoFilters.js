@@ -2,12 +2,11 @@ import { useMemo, useState } from 'react'
 
 export const UNKNOWN_CREATOR = '__unknown__'
 
-// Où se trouve la vidéo : deux questions qui se combinent. Dans quel cloud (un seul au plus : Drive, S3 ou aucun),
-// et son fichier est-il sur ce PC. exported = plus sur ce PC ; streamable = son cloud est un S3.
+// Où se trouve la vidéo : deux questions qui se combinent. Est-elle dans un Drive,
+// et son fichier est-il sur ce PC. exported = plus sur ce PC.
 const LOCATIONS = {
   cloud: {
-    drive: (v) => !!v.cloud && !v.streamable,
-    s3: (v) => !!v.cloud && !!v.streamable,
+    drive: (v) => !!v.cloud,
     none: (v) => !v.cloud,
   },
   pc: {

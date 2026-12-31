@@ -7,8 +7,7 @@ import CloudTarget, { useTarget } from './CloudTarget'
 import { formatBytes } from '../utils'
 
 /**
- * Exporter une ou plusieurs vidéos : choisir le cloud (Drive ou S3), et si elles restent aussi sur le PC.
- * Une vidéo n'est que dans un cloud : celles de l'autre y sont déplacées.
+ * Exporter une ou plusieurs vidéos : choisir le Drive, et si elles restent aussi sur le PC.
  * `onSend(videos, keepLocal, account)` fait le travail puis ferme ; une erreur levée s'affiche ici.
  */
 export default function ExportDialog({ videos, onSend, onClose }) {
@@ -31,11 +30,9 @@ export default function ExportDialog({ videos, onSend, onClose }) {
   }, [])
 
   const many = videos.length > 1
-  const target = useTarget(info?.accounts, account, videos.every((v) => v.cloud && !v.streamable))
-  const there = (v) => !!v.cloud && !!v.streamable === target.s3
-  const moves = videos.filter((v) => v.cloud && !there(v))
-  const toSend = videos.filter((v) => !v.exported || moves.includes(v)) // seulement dans le cloud choisi, à la fin
-  const toCopy = toSend.filter((v) => !there(v)) // dans le cloud choisi et sur le PC
+  const slot = useTarget(info?.accounts, account)
+  const toSend = videos.filter((v) => !v.exported) // seulement dans le Drive, à la fin
+  const toCopy = toSend.filter((v) => !v.cloud) // dans le Drive et sur le PC
   const away = videos.length - toSend.length
   const bytes = (list) => list.reduce((a, v) => a + (info?.sizes[v.id] || 0), 0)
   const size = (list) => (bytes(list) > 0 ? ` · ${formatBytes(bytes(list))}` : '') // vide si inconnue
@@ -59,18 +56,15 @@ export default function ExportDialog({ videos, onSend, onClose }) {
           <>
             <p className="export-confirm-text">
               {!many && <>« {videos[0]?.title || 'cette vidéo'} »{size(videos)}. </>}{many ? 'Leur fiche reste' : 'Sa fiche reste'} toujours dans l’application.
-              {away > 0 && <><br />{many ? away : 'Elle est'} déjà dans {target.s3 ? 'le S3' : 'un Drive'} et plus sur le PC{many && ` : laissée${away > 1 ? 's' : ''} de côté`}.</>}
+              {away > 0 && <><br />{many ? away : 'Elle est'} déjà hors du PC{many && ` : laissée${away > 1 ? 's' : ''} de côté`}.</>}
             </p>
-            {info.cloudReady && <CloudTarget accounts={info.accounts} target={target} onChange={setAccount} />}
-            {info.cloudReady && moves.length > 0 && (
-              <p className="export-confirm-text ct-move">↔ {many ? `${moves.length} ${moves.length > 1 ? 'seront déplacées' : 'sera déplacée'}` : 'Elle sera déplacée'} : {moves.length > 1 ? 'retirées' : 'retirée'} {target.s3 ? 'du Drive' : 'du S3'} une fois arrivée{moves.length > 1 ? 's' : ''} dans {target.s3 ? 'le S3' : 'le Drive'}.</p>
-            )}
+            {info.cloudReady && <CloudTarget accounts={info.accounts} slot={slot} onChange={setAccount} />}
             <div className="export-choices">
-              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !toSend.length} onClick={() => run(() => onSend(toSend, false, target.slot))}>
-                <span>🚀</span><span>{target.name} seulement<small>{!info.cloudReady ? noCloud : !toSend.length ? 'Déjà fait' : `${count(toSend)}le PC est libéré une fois l’envoi vérifié`}</small></span>
+              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !toSend.length} onClick={() => run(() => onSend(toSend, false, slot))}>
+                <span>🚀</span><span>Drive seulement<small>{!info.cloudReady ? noCloud : !toSend.length ? 'Déjà fait' : `${count(toSend)}le PC est libéré une fois l’envoi vérifié`}</small></span>
               </button>
-              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !toCopy.length} onClick={() => run(() => onSend(toCopy, true, target.slot))}>
-                <span>💻</span><span>{target.name} + PC<small>{!info.cloudReady ? noCloud : !toCopy.length ? `Déjà dans ${target.s3 ? 'le S3' : 'un Drive'}` : `${count(toCopy)}${toCopy.length > 1 ? 'gardées' : 'gardée'} aussi sur le PC`}</small></span>
+              <button type="button" className="export-choice" disabled={busy || !info.cloudReady || !toCopy.length} onClick={() => run(() => onSend(toCopy, true, slot))}>
+                <span>💻</span><span>Drive + PC<small>{!info.cloudReady ? noCloud : !toCopy.length ? 'Déjà dans un Drive' : `${count(toCopy)}${toCopy.length > 1 ? 'gardées' : 'gardée'} aussi sur le PC`}</small></span>
               </button>
             </div>
           </>

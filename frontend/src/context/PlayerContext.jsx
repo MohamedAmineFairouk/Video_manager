@@ -1,6 +1,6 @@
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api/client'
-import { downloadForPlayer, isOnlyInCloud, isReadOnIpad, useRecoveredTick, useStorageJob, watchStorageJob } from '../storageJob'
+import { downloadForPlayer, isDownloadable, isReadOnIpad, useRecoveredTick, useStorageJob, watchStorageJob } from '../storageJob'
 import { toast } from '../toast'
 
 // Numéro de ce lecteur pour le serveur : négatif, pour ne pas le confondre avec une playlist.
@@ -33,14 +33,14 @@ export function PlayerProvider({ children }) {
       const byId = new Map(all.map((v) => [v.id, v]))
       setQueue((prev) => prev.map((v) => {
         const fresh = byId.get(v.id)
-        return fresh && (fresh.exported !== v.exported || fresh.temporary !== v.temporary || fresh.streamable !== v.streamable)
-          ? { ...v, exported: fresh.exported, cloud: fresh.cloud, streamable: fresh.streamable, temporary: fresh.temporary } : v
+        return fresh && (fresh.exported !== v.exported || fresh.temporary !== v.temporary || fresh.ipad !== v.ipad || fresh.cloud !== v.cloud)
+          ? { ...v, exported: fresh.exported, cloud: fresh.cloud, ipad: fresh.ipad, temporary: fresh.temporary } : v
       }))
     }).catch(() => {})
   }, [recoveredTick])
 
   // Vidéos du cloud ouvertes ou mises en file par l'utilisateur : téléchargées tout de suite, et retirées du
-  // PC quand le lecteur se ferme ou quand elles quittent la liste. Celles d'un compte S3 se lisent sans téléchargement.
+  // PC quand le lecteur se ferme ou quand elles quittent la liste.
   const { job } = useStorageJob()
   const [waitingIds, setWaitingIds] = useState(NO_IDS) // demandées, téléchargement pas encore lancé
   const [loadingIds, setLoadingIds] = useState(NO_IDS)
@@ -49,7 +49,7 @@ export function PlayerProvider({ children }) {
   const usedRef = useRef(false) // le serveur retient des vidéos pour ce lecteur
 
   const requestDownload = useCallback((videos) => {
-    const ids = videos.filter((v) => (isOnlyInCloud(v) && !v.streamable) || v.temporary).map((v) => v.id)
+    const ids = videos.filter((v) => isDownloadable(v) || v.temporary).map((v) => v.id)
     if (ids.length) setWaitingIds((prev) => new Set([...prev, ...ids]))
   }, [])
 
@@ -80,14 +80,6 @@ export function PlayerProvider({ children }) {
     const timer = setInterval(() => checkIpad(current), 4000)
     return () => clearInterval(timer)
   }, [waitsIpad, current?.id])
-  // Lue directement depuis le cloud : son début est demandé d'avance, une fois la vidéo actuelle bien lancée.
-  const upcoming = isOpen ? queue[index + 1] : null
-  useEffect(() => {
-    if (!upcoming?.streamable || !upcoming.exported) return undefined
-    const timer = setTimeout(() => api.post(`/videos/${upcoming.id}/prepare`).catch(() => {}), 10000)
-    return () => clearTimeout(timer)
-  }, [upcoming?.id])
-
   useEffect(() => {
     if (!isOpen || job || sendingRef.current || !waitingIds.size) return
     // Une à la fois, dans l'ordre de lecture : une vidéo ouverte entre-temps passe devant les autres.

@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { formatDuration, formatNote, levelToFilledStars, NOTE_HELP, STORYBOARD_COLS, STORYBOARD_ROWS, STORYBOARD_FRAME_COUNT } from '../utils'
 import { thumbnailUrl, storyboardUrl } from '../api/client'
+import { isOnlyInCloud } from '../storageJob'
 import AddToPlaylistPopover from './AddToPlaylistPopover'
 
 export function LevelStars({ level, size = 15 }) {
@@ -42,13 +43,20 @@ function ArchivedBadge({ archived }) {
   return <span className="archived-badge" title="Vidéo archivée">📦</span>
 }
 
-// Où est la vidéo. Rien à dire si elle n'est que sur le PC.
-function PlaceBadge({ video: v }) {
-  if (v.temporary && !v.exported) return <span className="exported-badge" title="Téléchargée pour une playlist ou une lecture : elle quittera le PC quand la playlist sera supprimée ou le lecteur fermé">⏳ Temporaire</span>
-  const away = [v.cloud && (v.streamable ? '📡 S3' : '☁ Drive'), v.ipad && '📱 iPad'].filter(Boolean)
-  if (!away.length) return null
-  const title = !v.exported ? 'Sur ce PC, avec une copie ailleurs' : v.streamable ? 'Dans le S3 : lue directement' : v.cloud ? 'Dans un Google Drive : téléchargée le temps de la regarder' : 'Sur l’iPad : lue directement quand son partage est ouvert'
-  return <span className="exported-badge" title={title}>{away.join(' + ')}{!v.exported && ' + PC'}</span>
+const PLACES = [
+  { icon: '📱', name: 'iPad', at: (v) => v.ipad },
+  { icon: '💻', name: 'PC', at: (v) => !v.exported },
+  { icon: '☁️', name: 'Drive', at: (v) => v.cloud },
+]
+
+/** Où est la vidéo : une icône par endroit. */
+export function PlaceIcons({ video: v }) {
+  const at = PLACES.filter((p) => p.at(v))
+  const temporary = v.temporary && !v.exported
+  const names = at.map((p) => p.name).join(' + ')
+  const title = temporary ? 'Téléchargée pour une playlist ou une lecture : elle quittera le PC ensuite'
+    : isOnlyInCloud(v) ? 'Seulement dans Drive : à télécharger pour la regarder' : `Sur ${names} : se lit tout de suite`
+  return <span className="place-icons" role="img" aria-label={names} title={title}>{temporary && <i>⏳</i>}{at.map((p) => <i key={p.name}>{p.icon}</i>)}</span>
 }
 
 export function NoteBadge({ note, className = '' }) {
@@ -176,7 +184,7 @@ const VideoCard = forwardRef(function VideoCard({
 
   if (layout === 'list') {
     return (
-      <div ref={ref} className={`video-list-item ${dragStateClass} ${video.exported && !video.streamable ? `is-exported ${video.cloud ? '' : 'ipad-only'}` : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
+      <div ref={ref} className={`video-list-item ${dragStateClass} ${isOnlyInCloud(video) ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
         {menuNode}
         {draggable && <DragHandle />}
         {selectable && (
@@ -212,7 +220,7 @@ const VideoCard = forwardRef(function VideoCard({
             <DurationText durationMs={video.durationMs} />
             <ViewCount count={video.viewCount} />
             <ArchivedBadge archived={video.archived} />
-            <PlaceBadge video={video} />
+            <PlaceIcons video={video} />
           </div>
         </div>
         <NoteBadge note={video.note} />
@@ -232,7 +240,7 @@ const VideoCard = forwardRef(function VideoCard({
   }
 
   return (
-    <div ref={ref} className={`video-card ${dragStateClass} ${video.exported && !video.streamable ? `is-exported ${video.cloud ? '' : 'ipad-only'}` : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
+    <div ref={ref} className={`video-card ${dragStateClass} ${isOnlyInCloud(video) ? 'is-exported' : ''}`} onContextMenu={handleContextMenu} {...dragProps}>
       {menuNode}
       {draggable && (
         <div className="drag-handle drag-handle-grid" title="Glisser pour réordonner">⠿</div>
@@ -265,7 +273,6 @@ const VideoCard = forwardRef(function VideoCard({
         <HoverStoryboard videoId={video.id} active={hovering} />
       </div>
       <div className="video-overlay">
-        {video.exported && video.streamable && <span className="s3-mark" title="Dans le S3 : lue directement, sans téléchargement">📡</span>}
         <div className="video-title-row">
           <div className="video-title" title={video.title}>{video.title}</div>
           <NoteBadge note={video.note} />
@@ -276,7 +283,7 @@ const VideoCard = forwardRef(function VideoCard({
           <LevelStars level={video.sourceIndex} />
           <ViewCount count={video.viewCount} />
           <ArchivedBadge archived={video.archived} />
-          <PlaceBadge video={video} />
+          <PlaceIcons video={video} />
         </div>
       </div>
       <div className="video-duration" style={extraAction ? { top: 14, right: 50 } : undefined}>{formatDuration(video.durationMs)}</div>

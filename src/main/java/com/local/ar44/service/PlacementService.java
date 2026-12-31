@@ -4,41 +4,44 @@ import com.local.ar44.dto.AppConfig;
 import com.local.ar44.dto.Video;
 import com.local.ar44.repo.TempDownloadRepository;
 import com.local.ar44.repo.VideoRepository;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
 
 /**
  * Où devrait être chaque vidéo d'après sa note : les meilleures sur le PC, les suivantes sur l'iPad, le reste
- * dans un cloud. Une vidéo qu'on ne regarde plus change de place quand sa note descend. Ce service calcule et note ce qui est sur l'iPad ; il ne déplace rien de lui-même
- * (voir reorganiser.py). Tailles en Go de 1000 Mo, comme sur l'iPad.
+ * dans un Drive. Une vidéo qu'on ne regarde plus change de place quand sa note descend. Ce service calcule seulement : les déplacements
+ * sont faits par SyncService. Tailles en Go de 1000 Mo, comme sur l'iPad.
  */
 @Service
 public class PlacementService {
 
-    private static final long GB = 1_000_000_000L;
     private static final int PC_GB = 10, IPAD_GB = 50;
     /** Points d'avance pour rester à sa place : deux notes voisines ne font pas des allers-retours. */
     private static final double STAY = 0.3;
 
+    private final long gb; // plus petit seulement pour les tests
     private final VideoRepository videos;
     private final NoteService notes;
     private final StorageService storage;
     private final AppConfigService config;
     private final TempDownloadRepository temp;
 
-    public PlacementService(VideoRepository videos, NoteService notes, StorageService storage, AppConfigService config, TempDownloadRepository temp) {
+    public PlacementService(VideoRepository videos, NoteService notes, StorageService storage, AppConfigService config, TempDownloadRepository temp,
+                            @Value("${app.placement.gb:1000000000}") long gb) {
         this.videos = videos;
         this.notes = notes;
         this.storage = storage;
         this.config = config;
         this.temp = temp;
+        this.gb = gb;
     }
 
     /** Une vidéo et où elle est. temporary : sur le PC le temps d'une lecture, elle en partira seule. */
     record Spot(Video video, long size, boolean pc, boolean temporary, double note) {
         String cloud() {
-            return !video.isInCloud() ? null : CloudAccounts.isS3(video.cloudSlot()) ? "s3" : "drive";
+            return video.isInCloud() ? "drive" : null;
         }
 
         /** Sa place actuelle ; une copie de sécurité dans un cloud ne compte pas si elle est aussi ailleurs. */
@@ -51,21 +54,6 @@ public class PlacementService {
                 case "pc" -> pc && !temporary;
                 case "ipad" -> video.isOnIpad();
                 default -> cloud() != null;
-            };
-        }
-
-        /**
-         * Prochaine chose à faire pour qu'elle soit à sa place et plus à l'ancienne, null si tout est bon :
-         * fetch (cloud vers PC), send (vers le cloud, puis hors du PC), copy (vers l'iPad),
-         * unpad (à supprimer de l'iPad), bring (seule copie sur l'iPad : à rapporter sur le PC).
-         */
-        String action(String goal) {
-            if (temporary) return null;
-            boolean ipad = video.isOnIpad(), saved = cloud() != null;
-            return switch (goal) {
-                case "pc" -> !pc ? (saved ? "fetch" : ipad ? "bring" : null) : ipad ? "unpad" : null;
-                case "ipad" -> !ipad ? "copy" : pc && saved ? "send" : null;
-                default -> pc ? "send" : !ipad ? null : saved ? "unpad" : "bring";
             };
         }
     }
@@ -86,12 +74,23 @@ public class PlacementService {
         }
     }
 
-    public Map<String, Object> plan() {
+    /** Une vidéo, sa place prévue et sa note arrondie. */
+    record Placed(Spot spot, String tier, double note) {
+        long size() { return spot.size(); }
+
+        Video video() { return spot.video(); }
+    }
+
+    /** Toutes les vidéos, la mieux notée d'abord. */
+    record Layout(int pcGb, int ipadGb, Tier[] tiers, List<Placed> videos, int unknown, double fullViews) {}
+
+    static final String[] NAMES = {"pc", "ipad", "drive"};
+
+    Layout layout() {
         AppConfig c = config.getConfig();
         int pcGb = c.getPlacePcGb() == null ? PC_GB : c.getPlacePcGb();
         int ipadGb = c.getPlaceIpadGb() == null ? IPAD_GB : c.getPlaceIpadGb();
-        long[] limits = {pcGb * GB, ipadGb * GB, Long.MAX_VALUE};
-        String[] names = {"pc", "ipad", "drive"};
+        long[] limits = {pcGb * gb, ipadGb * gb, Long.MAX_VALUE};
         Tier[] tiers = {new Tier(), new Tier(), new Tier()};
         List<Spot> all = new ArrayList<>();
 
@@ -107,8 +106,8 @@ public class PlacementService {
                     v.isInCloud() && temporary.contains(v.getId()), views.exact(v)));
         }
         Map<Long, String> goal = new HashMap<>();
-        for (int t = 0; t < names.length; t++) {
-            String name = names[t];
+        for (int t = 0; t < NAMES.length; t++) {
+            String name = NAMES[t];
             left.sort(Comparator.comparingDouble((Spot s) -> -(s.note() + (name.equals(s.home()) ? STAY : 0)))
                     .thenComparing(s -> -views.of(s.video())).thenComparing(s -> s.video().getId()));
             // Dès qu'une vidéo ne tient plus, on passe à la place suivante : l'ordre des notes est respecté.
@@ -131,34 +130,38 @@ public class PlacementService {
         }
 
         all.sort(Comparator.comparingDouble((Spot s) -> -s.note()).thenComparing(s -> -views.of(s.video())).thenComparing(s -> s.video().getId()));
+        return new Layout(pcGb, ipadGb, tiers, all.stream().map(s -> new Placed(s, goal.get(s.video().getId()), views.note(s.video()))).toList(),
+                unknown, views.full());
+    }
+
+    public Map<String, Object> plan() {
+        Layout layout = layout();
         List<Map<String, Object>> list = new ArrayList<>();
-        for (Spot s : all) {
+        for (Placed p : layout.videos()) {
+            Spot s = p.spot();
             Video v = s.video();
-            String tier = goal.get(v.getId());
+            String tier = p.tier();
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", v.getId());
             m.put("rank", list.size() + 1);
             m.put("title", v.getTitle());
             m.put("fileName", v.getFileName());
-            m.put("note", views.note(v));
+            m.put("note", p.note());
             m.put("size", s.size());
             m.put("tier", tier);
             m.put("placed", s.placed(tier));
             m.put("pc", s.pc());
             m.put("ipad", v.isOnIpad());
             m.put("cloud", s.cloud());
-            m.put("home", s.home());
-            m.put("action", s.action(tier));
-            m.put("lastSeen", v.getLastWatchedAt());
             list.add(m);
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("limits", Map.of("pc", pcGb, "ipad", ipadGb));
-        out.put("fullViews", Math.round(views.full()));
+        out.put("limits", Map.of("pc", layout.pcGb(), "ipad", layout.ipadGb()));
+        out.put("fullViews", Math.round(layout.fullViews()));
         out.put("halfLifeDays", NoteService.HALF_LIFE_DAYS);
-        out.put("unknown", unknown);
+        out.put("unknown", layout.unknown());
         Map<String, Object> summary = new LinkedHashMap<>();
-        for (int i = 0; i < names.length; i++) summary.put(names[i], tiers[i].toMap());
+        for (int i = 0; i < NAMES.length; i++) summary.put(NAMES[i], layout.tiers()[i].toMap());
         out.put("tiers", summary);
         out.put("videos", list);
         return out;
@@ -174,14 +177,11 @@ public class PlacementService {
         config.saveConfig(c);
     }
 
-    /** L'utilisateur a copié ces vidéos sur son iPad, ou les en a retirées. */
-    public int markIpad(List<Long> ids, boolean on) {
-        List<Video> list = videos.findAllById(ids);
-        if (!on && list.stream().anyMatch(v -> v.isOnIpad() && Boolean.TRUE.equals(v.getExported()) && !v.isInCloud())) {
-            throw new IllegalArgumentException("Une de ces vidéos n'est que sur l'iPad : remets-la d'abord sur le PC.");
-        }
-        list.forEach(v -> v.setIpadForFile(on ? v.getFileName() : null));
-        videos.saveAll(list);
-        return list.size();
+    /** Note que cette vidéo est sur l'iPad, ou n'y est plus. */
+    void markIpad(Video v, boolean on) {
+        Video fresh = videos.findById(v.getId()).orElse(null);
+        if (fresh == null) return;
+        fresh.setIpadForFile(on ? v.getFileName() : null);
+        videos.save(fresh);
     }
 }

@@ -49,3 +49,6 @@ export function formatBytes(bytes) {
 export const formatNote = (note) => (note ?? 0).toFixed(1).replace('.', ',')
 
 export const NOTE_HELP = 'Note sur 10 : 1 point par étoile, plus jusqu’à 5 points selon les vues. Une vue compte moitié moins tous les 2 mois.'
+
+/** Go comptés par 1000 Mo. */
+export const go = (bytes) => `${(bytes / 1e9).toFixed(1).replace('.', ',')} Go`

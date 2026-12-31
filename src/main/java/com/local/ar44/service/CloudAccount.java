@@ -63,9 +63,6 @@ public abstract class CloudAccount {
 
     public int slot() { return slot; }
 
-    /** « google » ou « s3 ». */
-    public abstract String kind();
-
     public abstract boolean isConnected();
 
     /** Nom à montrer, connu même déconnecté. */
@@ -99,10 +96,6 @@ public abstract class CloudAccount {
 
     /** Octets from à to compris. */
     abstract byte[] fetch(String id, long from, long to) throws IOException;
-
-    public void trashInBackground(String id) {
-        inBackground("suppression de " + id, () -> trash(id));
-    }
 
     void abandonInBackground(String session) {
         inBackground("abandon d'un envoi commencé", () -> abandon(session));

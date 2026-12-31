@@ -13,22 +13,26 @@ import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Lecture des vidéos copiées sur l'iPad, par le partage WebDAV d'une application ouverte sur celui-ci.
- * Les fichiers y sont en clair et se terminent par « [numéro].mp4 » (voir envoyer_ipad.py). Rien n'y est écrit d'ici.
+ * Les fichiers y sont en clair et se terminent par « [numéro].mp4 » . Seule la synchro (SyncService) y écrit.
  */
 @Service
 public class IpadService {
@@ -82,7 +86,7 @@ public class IpadService {
         return list(KEPT_MS);
     }
 
-    private synchronized Map<Long, Item> list(long maxAge) throws IOException {
+    synchronized Map<Long, Item> list(long maxAge) throws IOException {
         String url = url();
         if (url == null) throw new IOException("L'adresse de l'iPad n'est pas renseignée (page Réglages).");
         long now = System.currentTimeMillis();
@@ -132,8 +136,63 @@ public class IpadService {
         if (item == null) item = list(0).get(v.getId()); // copiée à l'instant ?
         if (item == null) throw new IOException("Cette vidéo n'est pas dans le dossier partagé de l'iPad.");
         long expected = storage.sizeOf(v);
-        if (expected > 0 && expected != item.size()) throw new IOException("La copie de l'iPad est incomplète : renvoie-la avec envoyer_ipad.py.");
+        if (expected > 0 && expected != item.size()) throw new IOException("La copie de l'iPad est incomplète : refais une synchro.");
         return item;
+    }
+
+    /** Nom du fichier sur l'iPad : trié par note, sans accents (son application les refuse). */
+    static String fileName(Video v, double note) {
+        String title = v.getTitle() == null || v.getTitle().isBlank() ? "sans titre" : v.getTitle();
+        title = title.replaceAll("[<>:\"/\\\\|?*\\x00-\\x1f]", "_").replaceAll("^[. ]+|[. ]+$", "");
+        if (title.length() > 120) title = title.substring(0, 120);
+        return Normalizer.normalize(String.format(Locale.ROOT, "%04.1f %s [%d].mp4", note, title, v.getId()), Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+    }
+
+    /** Écrit un fichier entier sur l'iPad, à la place de l'ancien s'il existe. progress reçoit les octets envoyés. */
+    void put(String path, InputStream plain, long size, LongConsumer progress) throws IOException {
+        HttpURLConnection c = connect(path, "PUT", 120_000);
+        c.setDoOutput(true);
+        c.setFixedLengthStreamingMode(size);
+        c.setRequestProperty("Content-Type", "video/mp4");
+        try {
+            try (OutputStream out = c.getOutputStream()) {
+                byte[] buffer = new byte[256 * 1024];
+                long sent = 0;
+                for (int n; (n = plain.read(buffer)) > 0; ) {
+                    out.write(buffer, 0, n);
+                    progress.accept(sent += n);
+                }
+            }
+            int code = c.getResponseCode();
+            if (code == 507) throw new IOException("plus de place sur l'iPad");
+            if (code != 200 && code != 201 && code != 204) throw new IOException("refusée par l'iPad (réponse " + code + ")");
+        } finally {
+            c.disconnect();
+            forget();
+        }
+    }
+
+    void delete(Item item) throws IOException {
+        HttpURLConnection c = connect(item.path(), "DELETE", 20_000);
+        try {
+            int code = c.getResponseCode();
+            if (code != 200 && code != 204 && code != 404) throw new IOException("non effacée de l'iPad (réponse " + code + ")");
+        } finally {
+            c.disconnect();
+            forget();
+        }
+    }
+
+    private synchronized void forget() { last = null; }
+
+    private HttpURLConnection connect(String path, String method, int readTimeout) throws IOException {
+        String url = url();
+        if (url == null) throw new IOException(OFF);
+        HttpURLConnection c = (HttpURLConnection) URI.create(url + UriUtils.encodePath(path, StandardCharsets.UTF_8)).toURL().openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(3_000);
+        c.setReadTimeout(readTimeout);
+        return c;
     }
 
     /** La vidéo de ce fichier si elle a été copiée sur l'iPad. */
@@ -143,11 +202,7 @@ public class IpadService {
 
     /** Contenu en clair, de from à to compris. */
     public InputStream open(Item item, long from, long to) throws IOException {
-        String url = url();
-        if (url == null) throw new IOException(OFF);
-        HttpURLConnection c = (HttpURLConnection) URI.create(url + UriUtils.encodePath(item.path(), StandardCharsets.UTF_8)).toURL().openConnection();
-        c.setConnectTimeout(3_000);
-        c.setReadTimeout(15_000);
+        HttpURLConnection c = connect(item.path(), "GET", 15_000);
         c.setRequestProperty("Range", "bytes=" + from + "-" + to);
         try {
             int code = c.getResponseCode();

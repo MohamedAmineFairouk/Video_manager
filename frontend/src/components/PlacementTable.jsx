@@ -3,23 +3,21 @@ import { api, thumbnailUrl } from '../api/client'
 import { usePlayer } from '../context/PlayerContext'
 import { startStorageJob } from '../storageJob'
 import { toast } from '../toast'
-import { formatDuration } from '../utils'
+import { formatDuration, go } from '../utils'
 import ConfirmModal from './ConfirmModal'
 import { ExportSelectionDialog } from './ExportDialog'
-import { go } from './FreeTier'
 import { TIERS } from './PlacementTiers'
 import { NoteBadge } from './VideoCard'
 import { Stars } from './StorageBits'
 
 const PAGE = 50
 const NONE = new Set()
-const CLOUD = { drive: '☁ Drive', s3: '📡 S3' }
 const normalize = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const plural = (n) => `${n} vidéo${n > 1 ? 's' : ''}`
-const whereIs = (v) => [v.pc && '💻 PC', v.onIpad && '📱 iPad', v.place && CLOUD[v.place]].filter(Boolean)
+const whereIs = (v) => [v.pc && '💻 PC', v.onIpad && '📱 iPad', v.place && '☁ Drive'].filter(Boolean)
 
 /** Toutes les vidéos par note : où elles sont, où elles devraient être, et les actions à la main. */
-export default function PlacementTable({ plan, tier, cloudReady, busy, onChanged }) {
+export default function PlacementTable({ plan, tier, cloudReady, busy }) {
   const [library, setLibrary] = useState(null)
   const [search, setSearch] = useState('')
   const [onlyMisplaced, setOnlyMisplaced] = useState(false)
@@ -41,16 +39,11 @@ export default function PlacementTable({ plan, tier, cloudReady, busy, onChanged
   const rows = all.filter((v) => (!tier || v.tier === tier) && (!onlyMisplaced || !v.placed)
     && words.every((w) => normalize([v.title, ...(v.creators || []), ...(v.tags || [])].join(' ')).includes(w)))
   const picked = rows.filter((v) => selected.has(v.id))
-  const ids = picked.map((v) => v.id)
   const toggle = (id) => setSelected((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
 
-  const run = async (path, body, message) => {
+  const run = async (path, body) => {
     try {
-      if (message) {
-        await api.post(path, body)
-        toast.success(message, { icon: '📱' })
-        onChanged()
-      } else await startStorageJob(path, body)
+      await startStorageJob(path, body)
       setSelected(NONE)
     } catch (e) {
       toast.error(e.message || 'Opération impossible')
@@ -58,7 +51,6 @@ export default function PlacementTable({ plan, tier, cloudReady, busy, onChanged
   }
   const toFetch = picked.filter((v) => !v.pc && v.place)
   const inCloud = picked.filter((v) => v.pc && v.place)
-  const allOnIpad = picked.length > 0 && picked.every((v) => v.onIpad)
 
   return (
     <div className="st-card">
@@ -111,8 +103,7 @@ export default function PlacementTable({ plan, tier, cloudReady, busy, onChanged
         <div className="st-footer show floating">
           <span><b>{plural(picked.length)}</b> · <b>{go(picked.reduce((a, v) => a + v.size, 0))}</b></span>
           {toFetch.length > 0 && <button type="button" className="btn-secondary st-btn" disabled={!cloudReady || busy} title="Télécharger et garder sur le PC" onClick={() => run('/storage/reintegrate', { ids: toFetch.map((v) => v.id) })}>📥 Sur le PC ({toFetch.length})</button>}
-          {picked.some((v) => v.pc || v.place) && <button type="button" className="btn-secondary st-btn" disabled={!cloudReady} title="Choisir le cloud, avec ou sans copie sur le PC" onClick={() => setExporting(picked.filter((v) => v.pc || v.place))}>☁ Exporter</button>}
-          <button type="button" className="btn-secondary st-btn" title={allOnIpad ? 'Je les ai supprimées de l’iPad' : 'Je les ai déjà copiées sur l’iPad'} onClick={() => run('/placement/ipad', { ids, on: !allOnIpad }, allOnIpad ? 'Notées hors de l’iPad' : 'Notées sur l’iPad')}>📱 {allOnIpad ? 'Plus sur l’iPad' : 'Sur l’iPad'}</button>
+          {picked.some((v) => v.pc) && <button type="button" className="btn-secondary st-btn" disabled={!cloudReady} title="Choisir le Drive, avec ou sans copie sur le PC" onClick={() => setExporting(picked.filter((v) => v.pc))}>☁ Exporter</button>}
           {inCloud.length > 0 && <button type="button" className="btn-secondary st-btn danger-button" disabled={!cloudReady || busy} onClick={() => setRemoving(inCloud)}>🗑 Retirer du cloud ({inCloud.length})</button>}
           <button type="button" className="btn-secondary st-btn" aria-label="Désélectionner" onClick={() => setSelected(NONE)}>✕</button>
         </div>

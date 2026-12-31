@@ -89,8 +89,8 @@ export default function CloudQueue() {
               {v.status === 'running' && <div className="st-job-bar"><span style={{ width: `${pct}%` }} /></div>}
               {v.status === 'error' && <small className="cq-error">{v.error}</small>}
             </div>
-            <span className="st-loc cloud" title={v.move ? 'Déplacée : retirée de son cloud actuel une fois arrivée' : undefined}>{v.move ? (v.to === 's3' ? '☁ Drive → 📡 S3' : '📡 S3 → ☁ Drive') : v.to === 's3' ? '📡 S3' : '☁ Drive'}</span>
-            <span className="st-muted">{v.fetching && 'récupération · '}{v.status === 'running' ? `${Math.round(pct)} % · ` : v.status === 'pending' ? (v.sentBytes > 0 && v.size ? `reprendra à ${Math.floor((v.sentBytes / v.size) * 100)} % · ` : v.now ? 'juste après · ' : 'en attente · ') : ''}{formatBytes(v.size)}</span>
+            <span className="st-loc cloud">☁ Drive</span>
+            <span className="st-muted">{v.status === 'running' ? `${Math.round(pct)} % · ` : v.status === 'pending' ? (v.sentBytes > 0 && v.size ? `reprendra à ${Math.floor((v.sentBytes / v.size) * 100)} % · ` : v.now ? 'juste après · ' : 'en attente · ') : ''}{formatBytes(v.size)}</span>
             {v.status === 'pending' && !v.now && <button type="button" className="st-row-btn" disabled={busy} title="Envoyer celle-ci sans attendre" onClick={() => act(sendCloudQueueNow, [v.id])}>▶</button>}
             {v.status === 'error' && <button type="button" className="st-row-btn" disabled={busy} title="Réessayer" onClick={() => act(retryCloudQueue, [v.id])}>↻</button>}
             <button type="button" className="st-row-btn" disabled={busy} title={v.status === 'running' ? 'Arrêter cet envoi (la vidéo reste sur le PC)' : 'Retirer de la file (la vidéo reste sur le PC)'} onClick={() => act(removeFromCloudQueue, [v.id])}>✕</button>

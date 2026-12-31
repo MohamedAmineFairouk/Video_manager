@@ -62,7 +62,7 @@ export default function PlaylistDetailPage({ playlistId }) {
   useEffect(() => {
     api.get(`/playlists/${playlistId}`).then((data) => {
       const byId = new Map((data.videos || []).map((v) => [v.id, v]))
-      setPlaylist((p) => (p && p.id === data.id ? { ...p, videos: p.videos.map((v) => (byId.has(v.id) ? { ...v, exported: byId.get(v.id).exported, cloud: byId.get(v.id).cloud, streamable: byId.get(v.id).streamable, temporary: byId.get(v.id).temporary } : v)) } : p))
+      setPlaylist((p) => (p && p.id === data.id ? { ...p, videos: p.videos.map((v) => (byId.has(v.id) ? { ...v, exported: byId.get(v.id).exported, cloud: byId.get(v.id).cloud, temporary: byId.get(v.id).temporary } : v)) } : p))
     }).catch(() => {})
   }, [recoveredTick])
 

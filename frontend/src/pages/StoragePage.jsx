@@ -6,9 +6,9 @@ import CloudCard from '../components/CloudCard'
 import CloudQueue from '../components/CloudQueue'
 import CloudSchedule from '../components/CloudSchedule'
 import NewVideosButton from '../components/NewVideosModal'
-import PlacementRefresh from '../components/PlacementRefresh'
 import PlacementTable from '../components/PlacementTable'
 import PlacementTiers from '../components/PlacementTiers'
+import SyncPanel from '../components/SyncPanel'
 import { CloudGauge, DiskGauge, JobBanner } from '../components/StorageBits'
 import { api } from '../api/client'
 import { useStorageJob } from '../storageJob'
@@ -22,6 +22,7 @@ export default function StoragePage() {
   const [cloud, setCloud] = useState(null)
   const [tier, setTier] = useState(null) // place prévue affichée dans le tableau, null = toutes
   const [error, setError] = useState('')
+  const [limitsTick, setLimitsTick] = useState(0) // tailles changées : la liste proposée aussi
 
   const load = useCallback(() => Promise.all([api.get('/placement'), api.get('/storage/overview')])
     .then(([p, d]) => { setPlan(p); setDisk(d); setError('') })
@@ -52,23 +53,23 @@ export default function StoragePage() {
           <div className="st-root">
             <JobBanner job={job} />
             <CloudQueue />
-            <PlacementTiers plan={plan} tier={tier} onTier={setTier} onPlan={setPlan} />
+            <PlacementTiers plan={plan} tier={tier} onTier={setTier} onPlan={setPlan} onLimits={() => setLimitsTick((n) => n + 1)} />
 
-            <PlacementRefresh plan={plan} cloudReady={cloudReady} busy={!!job} onChanged={load} />
+            <SyncPanel refresh={`${limitsTick}-${finishedCount}-${sentCount}`} onChanged={load} />
+            {cloudReady && <CloudSchedule accounts={cloud.accounts} />}
 
             <div className="st-disks">
               <DiskGauge title="Ce PC" icon="💻" disk={disk.videosDisk} segments={[{ key: 'lib', label: 'Vidéos', bytes: disk.library.bytes, cls: 'lib' }]} />
-              {cloudReady && accounts.map((a) => <CloudGauge key={a.slot} account={a} title={a.kind === 's3' ? 'S3' : 'Google Drive'} />)}
+              {cloudReady && accounts.map((a) => <CloudGauge key={a.slot} account={a} title="Google Drive" />)}
             </div>
             {alerts.length > 0 && <p className="st-muted pl-alerts" title={disk.trash.path}>{alerts.join(' · ')}</p>}
 
-            <PlacementTable plan={plan} tier={tier} cloudReady={cloudReady} busy={!!job} onChanged={load} />
+            <PlacementTable plan={plan} tier={tier} cloudReady={cloudReady} busy={!!job} />
 
             <details className="accordion pl-accounts" open={!!cloud && !cloudReady}>
-              <summary>☁ Comptes cloud et heures d’envoi</summary>
+              <summary>☁ Comptes Google Drive</summary>
               <div className="accordion-body">
                 <CloudCard status={cloud} onStatus={setCloud} onRefresh={loadCloud} />
-                {cloudReady && <CloudSchedule accounts={cloud.accounts} />}
               </div>
             </details>
           </div>

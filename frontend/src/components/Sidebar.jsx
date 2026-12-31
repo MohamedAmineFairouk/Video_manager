@@ -41,6 +41,36 @@ function RecentPlaylists() {
   )
 }
 
+// Petit voyant : vert si la base de données répond.
+function DbStatus() {
+  const [state, setState] = useState('wait')
+  const [tries, setTries] = useState(0)
+
+  useEffect(() => {
+    let left = false
+    let timer
+    const check = async () => {
+      let next
+      try {
+        const slow = new Promise((_, no) => { setTimeout(() => no(new Error('trop long')), 6000) })
+        next = (await Promise.race([api.get('/health'), slow])).db ? 'on' : 'off'
+      } catch { next = 'off' }
+      if (left) return
+      setState(next)
+      timer = setTimeout(check, next === 'on' ? 20000 : 5000)
+    }
+    check()
+    return () => { left = true; clearTimeout(timer) }
+  }, [tries])
+
+  const text = { wait: 'Vérification…', on: 'Base connectée', off: 'Base non connectée' }[state]
+  return (
+    <button type="button" className={`db-status ${state}`} title={`${text} : cliquer pour revérifier`} onClick={() => { setState('wait'); setTries((n) => n + 1) }}>
+      <i aria-hidden="true" /><span role="status">{text}</span>
+    </button>
+  )
+}
+
 export default function Sidebar({ children }) {
   const { path } = useRouter()
 
@@ -54,6 +84,8 @@ export default function Sidebar({ children }) {
           </Link>
         ))}
       </div>
+
+      <DbStatus />
 
       {children}
 
